@@ -1,0 +1,5 @@
+{
+  "name": "Interactive Office Map",
+  "description": "An interactive office map with floor management, a drawing editor, and integration with Google Sheets for object data.",
+  "requestFramePermissions": []
+}
