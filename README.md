@@ -27,14 +27,12 @@ OfficeMap is a web-based interactive map editor and viewer designed for managing
     ```bash
     npm install
     ```
-3.  Set up environment variables:
-    - Copy `.env.example` to `.env`.
-    - Configure `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` if using Google login.
-4.  Start the development server:
+3.  Start the development server:
     ```bash
     npm run dev
     ```
-5.  Open `http://localhost:3000` in your browser.
+4.  Open `http://localhost:3000` in your browser.
+5.  Follow the **Setup Wizard** to configure your installation (Site Title, Admin Password, App URL, etc.).
 
 ### Building for Production
 
@@ -67,13 +65,12 @@ To build the application for production:
           - ./uploads:/app/uploads
         environment:
           - NODE_ENV=production
-          - GOOGLE_OAUTH_CLIENT_ID=your_client_id
-          - GOOGLE_OAUTH_CLIENT_SECRET=your_client_secret
     ```
 2.  Build and run the container:
     ```bash
     docker-compose up -d --build
     ```
+3.  Access the app at `http://localhost:3000` and complete the initial setup.
 
 ### Dockerfile Example
 
@@ -95,7 +92,8 @@ CMD ["npm", "start"]
 
 ## Security
 
-- All passwords and sensitive keys are stored securely in the local SQLite database (`office_map.db`).
+- All configuration, including passwords and API keys, is stored securely in the local SQLite database (`office_map.db`).
+- No environment variables are required for basic operation.
 - Ensure the `office_map.db` file and `uploads` directory are backed up regularly.
 - Use the IP Whitelist/Blacklist features in Settings for additional security.
 
