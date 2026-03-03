@@ -16,7 +16,7 @@ OfficeMap is a web-based interactive map editor and viewer designed for managing
 
 ### Prerequisites
 
-- Node.js (v18 or higher)
+- Node.js (v20.19.0 or higher, or v22.12.0 or higher)
 - npm or yarn
 - Docker (optional, for containerized deployment)
 
@@ -54,17 +54,21 @@ To build the application for production:
 
 1.  Create a `docker-compose.yml` file:
     ```yaml
-    version: '3.8'
     services:
       officemap:
-        build: .
+        build:
+          context: .
+          dockerfile: Dockerfile
+        container_name: officemap
         ports:
           - "3000:3000"
         volumes:
-          - ./office_map.db:/app/office_map.db
+          - ./data:/app/data
           - ./uploads:/app/uploads
         environment:
           - NODE_ENV=production
+          - DB_PATH=/app/data/office_map.db
+        restart: unless-stopped
     ```
 2.  Build and run the container:
     ```bash
@@ -75,7 +79,14 @@ To build the application for production:
 ### Dockerfile Example
 
 ```dockerfile
-FROM node:18-slim
+FROM node:22-slim
+
+# Install dependencies for better-sqlite3 (native modules)
+RUN apt-get update && apt-get install -y \
+    python3 \
+    make \
+    g++ \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
@@ -84,6 +95,9 @@ RUN npm install
 
 COPY . .
 RUN npm run build
+
+# Ensure the uploads and data directories exist
+RUN mkdir -p uploads data
 
 EXPOSE 3000
 

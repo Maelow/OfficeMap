@@ -1,4 +1,4 @@
-FROM node:20-slim
+FROM node:22-slim
 
 # Install dependencies for better-sqlite3 (native modules)
 RUN apt-get update && apt-get install -y \
@@ -19,8 +19,8 @@ COPY . .
 # Build the frontend
 RUN npm run build
 
-# Ensure the uploads directory exists
-RUN mkdir -p uploads
+# Ensure the uploads and data directories exist
+RUN mkdir -p uploads data
 
 # Expose the application port
 EXPOSE 3000

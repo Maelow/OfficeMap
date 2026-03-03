@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   officemap:
     build:
@@ -9,8 +7,9 @@ services:
     ports:
       - "3000:3000"
     volumes:
-      - ./office_map.db:/app/office_map.db
+      - ./data:/app/data
       - ./uploads:/app/uploads
     environment:
       - NODE_ENV=production
+      - DB_PATH=/app/data/office_map.db
     restart: unless-stopped

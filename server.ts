@@ -27,7 +27,8 @@ const storage = multer.diskStorage({
 
 const upload = multer({ storage });
 
-const db = new Database("office_map.db");
+const dbPath = process.env.DB_PATH || "office_map.db";
+const db = new Database(dbPath);
 
 // Initialize database
 db.exec(`
