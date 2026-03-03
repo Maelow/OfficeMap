@@ -864,7 +864,7 @@ async function startServer() {
     }
 
     const clientIdRow = db.prepare("SELECT value FROM settings WHERE key = 'google_oauth_client_id'").get() as { value: string } | undefined;
-    const clientId = clientIdRow?.value || process.env.GOOGLE_OAUTH_CLIENT_ID;
+    const clientId = clientIdRow?.value;
 
     if (!clientId) {
       return res.status(400).json({ error: "Google OAuth Client ID not configured" });
@@ -917,8 +917,8 @@ async function startServer() {
       const clientIdRow = db.prepare("SELECT value FROM settings WHERE key = 'google_oauth_client_id'").get() as { value: string } | undefined;
       const clientSecretRow = db.prepare("SELECT value FROM settings WHERE key = 'google_oauth_client_secret'").get() as { value: string } | undefined;
       
-      const clientId = clientIdRow?.value || process.env.GOOGLE_OAUTH_CLIENT_ID;
-      const clientSecret = clientSecretRow?.value || process.env.GOOGLE_OAUTH_CLIENT_SECRET;
+      const clientId = clientIdRow?.value;
+      const clientSecret = clientSecretRow?.value;
 
       if (!clientId || !clientSecret) {
         return res.status(500).send("Missing OAuth credentials configuration");
