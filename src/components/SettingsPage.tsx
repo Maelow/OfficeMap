@@ -454,16 +454,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, sessi
         <nav className="flex-1 p-2 md:p-4 flex md:flex-col gap-2 md:space-y-1 overflow-x-auto">
           <button
             onClick={() => handleSectionChange('general')}
-            className={`flex-shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2 md:py-3 rounded-xl text-xs md:text-sm font-bold transition-all ${activeSection === 'general' ? 'bg-stone-900 text-white shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
-            style={{ color: activeSection === 'general' ? '#fff' : 'var(--text-color)' }}
+            className={`flex-shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2 md:py-3 rounded-xl text-xs md:text-sm font-bold transition-all cursor-pointer ${activeSection === 'general' ? 'shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
+            style={{ 
+              backgroundColor: activeSection === 'general' ? '#1c1917' : 'transparent',
+              color: activeSection === 'general' ? '#ffffff' : 'var(--text-color)' 
+            }}
           >
             <Monitor size={16} className="md:w-[18px] md:h-[18px]" />
             General
           </button>
           <button
             onClick={() => handleSectionChange('visual')}
-            className={`flex-shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2 md:py-3 rounded-xl text-xs md:text-sm font-bold transition-all ${activeSection === 'visual' ? 'bg-stone-900 text-white shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
-            style={{ color: activeSection === 'visual' ? '#fff' : 'var(--text-color)' }}
+            className={`flex-shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2 md:py-3 rounded-xl text-xs md:text-sm font-bold transition-all cursor-pointer ${activeSection === 'visual' ? 'shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
+            style={{ 
+              backgroundColor: activeSection === 'visual' ? '#1c1917' : 'transparent',
+              color: activeSection === 'visual' ? '#ffffff' : 'var(--text-color)' 
+            }}
           >
             <Palette size={16} className="md:w-[18px] md:h-[18px]" />
             Visual
@@ -472,8 +478,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, sessi
           {loginMethod === 'password' && (
             <button
               onClick={() => handleSectionChange('integration')}
-              className={`flex-shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2 md:py-3 rounded-xl text-xs md:text-sm font-bold transition-all ${activeSection === 'integration' ? 'bg-stone-900 text-white shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
-              style={{ color: activeSection === 'integration' ? '#fff' : 'var(--text-color)' }}
+              className={`flex-shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2 md:py-3 rounded-xl text-xs md:text-sm font-bold transition-all cursor-pointer ${activeSection === 'integration' ? 'shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
+              style={{ 
+                backgroundColor: activeSection === 'integration' ? '#1c1917' : 'transparent',
+                color: activeSection === 'integration' ? '#ffffff' : 'var(--text-color)' 
+              }}
             >
               <Share2 size={16} className="md:w-[18px] md:h-[18px]" />
               Integration
@@ -482,24 +491,33 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, sessi
 
           <button
             onClick={() => handleSectionChange('private')}
-            className={`flex-shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2 md:py-3 rounded-xl text-xs md:text-sm font-bold transition-all ${activeSection === 'private' ? 'bg-stone-900 text-white shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
-            style={{ color: activeSection === 'private' ? '#fff' : 'var(--text-color)' }}
+            className={`flex-shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2 md:py-3 rounded-xl text-xs md:text-sm font-bold transition-all cursor-pointer ${activeSection === 'private' ? 'shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
+            style={{ 
+              backgroundColor: activeSection === 'private' ? '#1c1917' : 'transparent',
+              color: activeSection === 'private' ? '#ffffff' : 'var(--text-color)' 
+            }}
           >
             <Lock size={16} className="md:w-[18px] md:h-[18px]" />
             Private
           </button>
           <button
             onClick={() => handleSectionChange('backup')}
-            className={`flex-shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2 md:py-3 rounded-xl text-xs md:text-sm font-bold transition-all ${activeSection === 'backup' ? 'bg-stone-900 text-white shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
-            style={{ color: activeSection === 'backup' ? '#fff' : 'var(--text-color)' }}
+            className={`flex-shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2 md:py-3 rounded-xl text-xs md:text-sm font-bold transition-all cursor-pointer ${activeSection === 'backup' ? 'shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
+            style={{ 
+              backgroundColor: activeSection === 'backup' ? '#1c1917' : 'transparent',
+              color: activeSection === 'backup' ? '#ffffff' : 'var(--text-color)' 
+            }}
           >
             <History size={16} className="md:w-[18px] md:h-[18px]" />
             Backup
           </button>
           <button
             onClick={() => handleSectionChange('log')}
-            className={`flex-shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2 md:py-3 rounded-xl text-xs md:text-sm font-bold transition-all ${activeSection === 'log' ? 'bg-stone-900 text-white shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
-            style={{ color: activeSection === 'log' ? '#fff' : 'var(--text-color)' }}
+            className={`flex-shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2 md:py-3 rounded-xl text-xs md:text-sm font-bold transition-all cursor-pointer ${activeSection === 'log' ? 'shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
+            style={{ 
+              backgroundColor: activeSection === 'log' ? '#1c1917' : 'transparent',
+              color: activeSection === 'log' ? '#ffffff' : 'var(--text-color)' 
+            }}
           >
             <Database size={16} className="md:w-[18px] md:h-[18px]" />
             Log
@@ -525,7 +543,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, sessi
                     </div>
                     <button
                       onClick={() => setSettings({ ...settings, systemEnabled: !settings.systemEnabled })}
-                      className={`w-12 h-6 rounded-full transition-colors relative ${settings.systemEnabled ? 'bg-emerald-500' : 'bg-stone-300'}`}
+                      className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer`}
+                      style={{ backgroundColor: settings.systemEnabled ? '#10b981' : '#d6d3d1' }}
                     >
                       <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${settings.systemEnabled ? 'left-7' : 'left-1'}`} />
                     </button>
@@ -560,7 +579,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, sessi
                     </div>
                     <button
                       onClick={() => setSettings({ ...settings, isPrivate: !settings.isPrivate })}
-                      className={`w-12 h-6 rounded-full transition-colors relative ${settings.isPrivate ? 'bg-stone-900' : 'bg-stone-300'}`}
+                      className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer`}
+                      style={{ backgroundColor: settings.isPrivate ? '#1c1917' : '#d6d3d1' }}
                     >
                       <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${settings.isPrivate ? 'left-7' : 'left-1'}`} />
                     </button>
@@ -575,11 +595,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, sessi
                     <div className="flex items-center gap-2">
                       <button
                         onClick={() => setSettings({ ...settings, ipWhitelistEnabled: !settings.ipWhitelistEnabled })}
-                        className={`w-12 h-6 rounded-full transition-colors relative ${settings.ipWhitelistEnabled ? 'bg-blue-500' : 'bg-stone-300'}`}
+                        className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer`}
+                        style={{ backgroundColor: settings.ipWhitelistEnabled ? '#3b82f6' : '#d6d3d1' }}
                       >
                         <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${settings.ipWhitelistEnabled ? 'left-7' : 'left-1'}`} />
                       </button>
-                      <button onClick={() => setShowIpModal('whitelist')} className="p-2 hover:bg-stone-100 rounded-lg text-stone-400 hover:text-stone-900 transition-colors">
+                      <button onClick={() => setShowIpModal('whitelist')} className="p-2 hover:bg-stone-100 rounded-lg text-stone-400 hover:text-stone-900 transition-colors cursor-pointer">
                         <Edit2 size={16} />
                       </button>
                     </div>
@@ -591,7 +612,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, sessi
                       <h4 className="font-bold text-stone-900">Blacklist</h4>
                       <p className="text-xs text-stone-500">Block specific IPs or ranges.</p>
                     </div>
-                    <button onClick={() => setShowIpModal('blacklist')} className="p-2 hover:bg-stone-100 rounded-lg text-stone-400 hover:text-stone-900 transition-colors">
+                    <button onClick={() => setShowIpModal('blacklist')} className="p-2 hover:bg-stone-100 rounded-lg text-stone-400 hover:text-stone-900 transition-colors cursor-pointer">
                       <ShieldAlert size={18} />
                     </button>
                   </div>
@@ -602,7 +623,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, sessi
                 <button
                   onClick={handleSaveSettings}
                   disabled={saving}
-                  className={`flex items-center gap-2 px-8 py-3 rounded-2xl font-bold transition-all shadow-lg ${saveSuccess ? 'bg-emerald-600 text-white' : 'bg-stone-900 text-white hover:bg-stone-800'}`}
+                  className={`flex items-center gap-2 px-8 py-3 rounded-2xl font-bold transition-all shadow-lg cursor-pointer`}
+                  style={{ 
+                    backgroundColor: saveSuccess ? '#059669' : '#1c1917',
+                    color: '#ffffff'
+                  }}
                 >
                   {saving ? <Loader2 size={20} className="animate-spin" /> : saveSuccess ? <Check size={20} /> : <Save size={20} />}
                   <span>{saveSuccess ? 'Changes Saved' : 'Save Changes'}</span>

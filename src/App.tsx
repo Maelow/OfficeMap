@@ -374,7 +374,7 @@ export default function App() {
     }
   };
 
-  const handleSaveElements = async (newElements: Partial<MapElement>[], backgroundTransform?: { x: number, y: number, scale: number }) => {
+  const handleSaveElements = async (newElements: Partial<MapElement>[], backgroundTransform?: { x: number, y: number, scale: number }, versionName?: string) => {
     if (!activeFloorId) return;
     try {
       const headers: any = {};
@@ -382,7 +382,7 @@ export default function App() {
       if (sessionToken) headers['x-auth-token'] = sessionToken;
 
       // Save elements
-      await axios.post(`/api/floors/${activeFloorId}/elements`, { elements: newElements }, { headers });
+      await axios.post(`/api/floors/${activeFloorId}/elements`, { elements: newElements, versionName }, { headers });
       
       // Save background transform if provided
       if (backgroundTransform) {
@@ -901,6 +901,7 @@ export default function App() {
                   adminPassword={password}
                   sessionToken={sessionToken}
                   onDirtyChange={setHasUnsavedChanges}
+                  onRollback={() => fetchElements(activeFloorId)}
                 />
               )}
             </div>

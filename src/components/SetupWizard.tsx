@@ -91,7 +91,7 @@ export function SetupWizard({ onComplete }: SetupWizardProps) {
 
       // 3. Login to get token
       const loginRes = await axios.post('/api/verify-password', { 
-        login: 'admin', 
+        login: 'masteradmin', 
         password: config.adminPassword 
       });
 

@@ -16,6 +16,7 @@ export interface MapHistoryEntry {
   data: any;
   updated_at: string;
   updated_by: string;
+  version_name?: string;
 }
 
 export interface LogEntry {

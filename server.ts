@@ -111,6 +111,13 @@ try {
 }
 
 try {
+  db.prepare("SELECT version_name FROM map_history LIMIT 1").get();
+} catch (e) {
+  console.log("[DB] Adding version_name column to map_history table...");
+  db.prepare("ALTER TABLE map_history ADD COLUMN version_name TEXT").run();
+}
+
+try {
   db.prepare("SELECT is_published FROM floors LIMIT 1").get();
 } catch (e) {
   console.log("[DB] Adding is_published column to floors table...");
@@ -470,7 +477,7 @@ async function startServer() {
 
     transaction();
     logAction(req.user.id, req.user.email, "Rollback Map", `Rolled back floor ${floorId} to version from ${history.updated_at}`);
-    res.json({ success: true });
+    res.json({ success: true, elements: elements });
   });
 
   app.post("/api/floors", editorAuth, upload.single('background'), (req: any, res) => {
@@ -518,14 +525,14 @@ async function startServer() {
   });
 
   app.post("/api/floors/:floorId/elements", editorAuth, (req: any, res) => {
-    const { elements } = req.body; // Array of elements
+    const { elements, versionName } = req.body; // Array of elements
     const floorId = req.params.floorId;
     const now = new Date().toISOString();
 
     const deleteStmt = db.prepare("DELETE FROM map_elements WHERE floor_id = ?");
     const insertStmt = db.prepare("INSERT INTO map_elements (id, floor_id, type, data) VALUES (?, ?, ?, ?)");
     const updateFloorStmt = db.prepare("UPDATE floors SET last_updated = ? WHERE id = ?");
-    const insertHistoryStmt = db.prepare("INSERT INTO map_history (floor_id, data, updated_at, updated_by) VALUES (?, ?, ?, ?)");
+    const insertHistoryStmt = db.prepare("INSERT INTO map_history (floor_id, data, updated_at, updated_by, version_name) VALUES (?, ?, ?, ?, ?)");
 
     const transaction = db.transaction((elements: any[]) => {
       deleteStmt.run(floorId);
@@ -533,7 +540,7 @@ async function startServer() {
         insertStmt.run(el.id, floorId, el.type, JSON.stringify(el.data));
       }
       updateFloorStmt.run(now, floorId);
-      insertHistoryStmt.run(floorId, JSON.stringify(elements), now, req.user.email);
+      insertHistoryStmt.run(floorId, JSON.stringify(elements), now, req.user.email, versionName || null);
       
       // Keep only last 50 history entries for this floor
       const historyCount = (db.prepare("SELECT COUNT(*) as count FROM map_history WHERE floor_id = ?").get(floorId) as any).count;

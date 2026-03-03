@@ -11,10 +11,11 @@ interface MapEditorProps {
   floor: Floor;
   elements: MapElement[];
   objectConfigs: ObjectConfig[];
-  onSave: (elements: Partial<MapElement>[], backgroundTransform?: { x: number, y: number, scale: number }) => void;
+  onSave: (elements: Partial<MapElement>[], backgroundTransform?: { x: number, y: number, scale: number }, versionName?: string) => void;
   adminPassword: string;
   sessionToken?: string | null;
   onDirtyChange?: (isDirty: boolean) => void;
+  onRollback?: () => void;
 }
 
 type Tool = 'select' | 'line' | 'shapes' | 'object' | 'image' | 'text';
@@ -29,7 +30,7 @@ const ImageElement = ({ url, ...props }: any) => {
   return <KonvaImage image={image} {...props} />;
 };
 
-export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialElements, objectConfigs, onSave, adminPassword: password, sessionToken, onDirtyChange }) => {
+export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialElements, objectConfigs, onSave, adminPassword: password, sessionToken, onDirtyChange, onRollback }) => {
   const [elements, setElements] = useState<any[]>(initialElements.map(el => ({ ...el, ...el.data })));
   const [initialState, setInitialState] = useState<any[]>(initialElements.map(el => ({ ...el, ...el.data })));
   const [history, setHistory] = useState<any[][]>([]);
@@ -44,6 +45,8 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [floorHistory, setFloorHistory] = useState<MapHistoryEntry[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const [versionName, setVersionName] = useState('');
+  const [confirmRollbackId, setConfirmRollbackId] = useState<number | null>(null);
 
   const fetchFloorHistory = async () => {
     setLoadingHistory(true);
@@ -61,7 +64,6 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
   };
 
   const handleRollback = async (historyId: number) => {
-    if (!confirm('Are you sure you want to rollback to this version? Current unsaved changes will be lost.')) return;
     try {
       const headers: any = {};
       if (password) headers['x-admin-password'] = password;
@@ -73,10 +75,12 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
       setElements(rolledBackElements);
       setInitialState(rolledBackElements);
       setShowHistoryModal(false);
-      alert('Rollback successful!');
+      setConfirmRollbackId(null);
+      if (onRollback) {
+        onRollback();
+      }
     } catch (err) {
       console.error('Rollback failed', err);
-      alert('Rollback failed');
     }
   };
 
@@ -388,7 +392,8 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
       const { id, type, ...data } = el;
       return { id, type, data };
     });
-    onSave(formatted, bgTransform);
+    onSave(formatted, bgTransform, versionName);
+    setVersionName('');
     setIsSaved(true);
     setTimeout(() => setIsSaved(false), 3000);
   };
@@ -431,7 +436,6 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
   const renderElement = (el: any) => {
     const isSelected = selectedIds.includes(el.id);
     const commonProps = {
-      key: el.id,
       id: el.id,
       onClick: (e: any) => {
         if (tool === 'select') {
@@ -575,6 +579,7 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
     if (el.type === 'line' || el.type === 'wall' || el.type === 'window') {
       return (
         <Line
+          key={el.id}
           {...commonProps}
           points={el.points}
           stroke={el.stroke}
@@ -595,6 +600,7 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
     if (el.type === 'image') {
       return (
         <ImageElement
+          key={el.id}
           {...commonProps}
           url={el.url}
           x={el.x}
@@ -613,6 +619,7 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
       if (el.shape === 'circle') {
         return (
           <Circle
+            key={el.id}
             {...commonProps}
             x={el.x}
             y={el.y}
@@ -628,6 +635,7 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
       if (el.shape === 'triangle') {
         return (
           <RegularPolygon
+            key={el.id}
             {...commonProps}
             x={el.x}
             y={el.y}
@@ -643,6 +651,7 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
       }
       return (
         <Rect
+          key={el.id}
           {...commonProps}
           x={el.x}
           y={el.y}
@@ -659,7 +668,7 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
 
     if (el.type === 'object') {
       return (
-        <Group {...commonProps} x={el.x} y={el.y} rotation={el.rotation || 0}>
+        <Group key={el.id} {...commonProps} x={el.x} y={el.y} rotation={el.rotation || 0}>
           {el.shape === 'rect' ? (
             <Rect
               width={el.width || 30}
@@ -692,23 +701,7 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
     if (el.type === 'text') {
       return (
         <Text
-          {...commonProps}
-          text={el.text}
-          fontSize={el.fontSize}
-          fill={el.fill}
-          fontStyle={el.fontStyle}
-          rotation={el.rotation || 0}
-          x={el.x}
-          y={el.y}
-          scaleX={el.scaleX || 1}
-          scaleY={el.scaleY || 1}
-        />
-      );
-    }
-
-    if (el.type === 'text') {
-      return (
-        <Text
+          key={el.id}
           {...commonProps}
           text={el.text}
           fontSize={el.fontSize}
@@ -1341,20 +1334,40 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
                     <div key={entry.id} className="flex items-center justify-between p-4 bg-stone-50 rounded-xl border border-stone-100 hover:border-stone-300 transition-all group">
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold text-stone-900">Version {floorHistory.length - index}</span>
+                          <span className="text-sm font-bold text-stone-900 flex items-center gap-1.5">
+                            <Clock size={14} className="text-stone-400" />
+                            {new Date(entry.updated_at).toLocaleString()}
+                          </span>
                           {index === 0 && <span className="text-[10px] bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full font-bold uppercase tracking-wider">Current</span>}
                         </div>
                         <div className="flex items-center gap-3 text-xs text-stone-500">
-                          <span className="flex items-center gap-1"><Clock size={12} /> {new Date(entry.updated_at).toLocaleString()}</span>
                           <span className="flex items-center gap-1"><User size={12} /> {entry.updated_by}</span>
                         </div>
                       </div>
-                      <button
-                        onClick={() => handleRollback(entry.id)}
-                        className="px-4 py-2 bg-white border border-stone-200 text-stone-700 rounded-lg text-xs font-bold hover:bg-stone-900 hover:text-white hover:border-stone-900 transition-all opacity-0 group-hover:opacity-100"
-                      >
-                        Rollback
-                      </button>
+                      {confirmRollbackId === entry.id ? (
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-red-600 font-medium">Are you sure?</span>
+                          <button
+                            onClick={() => handleRollback(entry.id)}
+                            className="px-3 py-1.5 bg-red-600 text-white text-xs font-bold rounded-lg hover:bg-red-700 transition-colors"
+                          >
+                            Yes
+                          </button>
+                          <button
+                            onClick={() => setConfirmRollbackId(null)}
+                            className="px-3 py-1.5 bg-stone-200 text-stone-700 text-xs font-bold rounded-lg hover:bg-stone-300 transition-colors"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => setConfirmRollbackId(entry.id)}
+                          className="px-4 py-2 bg-white border border-stone-200 text-stone-700 rounded-lg text-xs font-bold hover:bg-stone-900 hover:text-white hover:border-stone-900 transition-all opacity-0 group-hover:opacity-100"
+                        >
+                          Rollback
+                        </button>
+                      )}
                     </div>
                   ))
                 )}
