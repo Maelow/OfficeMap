@@ -30,7 +30,8 @@ export function SetupWizard({ onComplete }: SetupWizardProps) {
     googleAuthEnabled: false,
     googleApiKey: '',
     googleOauthClientId: '',
-    googleOauthClientSecret: ''
+    googleOauthClientSecret: '',
+    appUrl: window.location.origin
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,6 +79,7 @@ export function SetupWizard({ onComplete }: SetupWizardProps) {
         { key: 'google_api_key', value: config.googleApiKey },
         { key: 'google_oauth_client_id', value: config.googleOauthClientId },
         { key: 'google_oauth_client_secret', value: config.googleOauthClientSecret },
+        { key: 'app_url', value: config.appUrl },
         { key: 'is_initialized', value: 'true' }
       ];
 
@@ -157,6 +159,19 @@ export function SetupWizard({ onComplete }: SetupWizardProps) {
                       onChange={e => setConfig({...config, siteSubtitle: e.target.value})}
                       placeholder="e.g. Interactive Workspace"
                     />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-stone-400 uppercase tracking-widest ml-1">App URL (for OAuth & Callbacks)</label>
+                    <div className="relative">
+                      <Globe className="absolute left-4 top-1/2 -translate-y-1/2 text-stone-400" size={18} />
+                      <input 
+                        type="text"
+                        className="w-full pl-12 pr-4 py-4 bg-stone-50 border border-stone-100 rounded-2xl focus:ring-2 focus:ring-stone-900 transition-all"
+                        value={config.appUrl}
+                        onChange={e => setConfig({...config, appUrl: e.target.value})}
+                        placeholder="https://your-app.run.app"
+                      />
+                    </div>
                   </div>
                 </div>
               </motion.div>

@@ -300,7 +300,7 @@ async function startServer() {
     
     // Check DB for password first (Master Admin)
     const dbPasswordRow = db.prepare("SELECT value FROM settings WHERE key = 'admin_password'").get() as { value: string } | undefined;
-    const expectedPassword = (dbPasswordRow?.value || process.env.ADMIN_PASSWORD || "adminadmin").trim();
+    const expectedPassword = (dbPasswordRow?.value || "adminadmin").trim();
     
     if (password === expectedPassword) {
       req.user = { id: 0, email: 'masteradmin', isAdmin: true, isEditor: true };
@@ -646,7 +646,7 @@ async function startServer() {
 
     // Fallback to API key if no OAuth
     const dbApiKeyRow = db.prepare("SELECT value FROM settings WHERE key = 'google_api_key'").get() as { value: string } | undefined;
-    const apiKey = dbApiKeyRow?.value || process.env.GOOGLE_API_KEY;
+    const apiKey = dbApiKeyRow?.value;
 
     if (!apiKey) {
       console.error("[Sheets Proxy] Google API Key or OAuth not configured");
@@ -675,7 +675,7 @@ async function startServer() {
     // Master Admin Login
     if (login === 'masteradmin') {
       const dbPasswordRow = db.prepare("SELECT value FROM settings WHERE key = 'admin_password'").get() as { value: string } | undefined;
-      const expectedPassword = (dbPasswordRow?.value || process.env.ADMIN_PASSWORD || "adminadmin").trim();
+      const expectedPassword = (dbPasswordRow?.value || "adminadmin").trim();
       
       if (password === expectedPassword) {
         const token = crypto.randomUUID();
@@ -723,7 +723,7 @@ async function startServer() {
     if (session.user_id === 0 || session.user_id === null) {
       // Master admin
       const dbPasswordRow = db.prepare("SELECT value FROM settings WHERE key = 'admin_password'").get() as { value: string } | undefined;
-      const currentPw = (dbPasswordRow?.value || process.env.ADMIN_PASSWORD || "admin").trim();
+      const currentPw = (dbPasswordRow?.value || "admin").trim();
       if (oldPassword !== currentPw) return res.status(400).json({ error: "Incorrect old password" });
       
       db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('admin_password', ?)").run(newPassword);
