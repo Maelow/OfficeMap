@@ -1,0 +1,16 @@
+version: '3.8'
+
+services:
+  officemap:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: officemap
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./office_map.db:/app/office_map.db
+      - ./uploads:/app/uploads
+    environment:
+      - NODE_ENV=production
+    restart: unless-stopped

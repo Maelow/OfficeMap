@@ -1,0 +1,8 @@
+node_modules
+dist
+office_map.db
+office_map.db-journal
+uploads/*
+.git
+.env
+*.log
