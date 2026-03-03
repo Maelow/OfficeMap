@@ -6,6 +6,7 @@ import path from "path";
 import fs from "fs";
 import dotenv from "dotenv";
 import multer from "multer";
+import crypto from "crypto";
 
 dotenv.config();
 
@@ -38,7 +39,8 @@ db.exec(`
     background_x REAL DEFAULT 0,
     background_y REAL DEFAULT 0,
     background_scale REAL DEFAULT 1,
-    is_published INTEGER DEFAULT 1
+    is_published INTEGER DEFAULT 1,
+    last_updated TEXT
   );
 
   CREATE TABLE IF NOT EXISTS map_elements (
@@ -47,6 +49,24 @@ db.exec(`
     type TEXT NOT NULL,
     data TEXT NOT NULL,
     FOREIGN KEY (floor_id) REFERENCES floors(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS map_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    floor_id INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT NOT NULL,
+    FOREIGN KEY (floor_id) REFERENCES floors(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    user_email TEXT,
+    action TEXT NOT NULL,
+    details TEXT,
+    timestamp TEXT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS object_configs (
@@ -67,7 +87,15 @@ db.exec(`
     email TEXT UNIQUE NOT NULL,
     is_admin INTEGER DEFAULT 0,
     is_user INTEGER DEFAULT 0,
+    is_editor INTEGER DEFAULT 0,
     last_login TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    user_id INTEGER,
+    created_at TEXT,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
 `);
 
@@ -89,6 +117,13 @@ try {
 }
 
 try {
+  db.prepare("SELECT password FROM users LIMIT 1").get();
+} catch (e) {
+  console.log("[DB] Adding password column to users table...");
+  db.prepare("ALTER TABLE users ADD COLUMN password TEXT").run();
+}
+
+try {
   db.prepare("SELECT type FROM object_configs LIMIT 1").get();
 } catch (e) {
   console.log("[DB] Migrating object_configs table...");
@@ -107,7 +142,36 @@ try {
   `);
 }
 
+try {
+  db.prepare("SELECT is_editor FROM users LIMIT 1").get();
+} catch (e) {
+  console.log("[DB] Adding is_editor column to users table...");
+  db.prepare("ALTER TABLE users ADD COLUMN is_editor INTEGER DEFAULT 0").run();
+}
+
+try {
+  db.prepare("SELECT last_updated FROM floors LIMIT 1").get();
+} catch (e) {
+  console.log("[DB] Adding last_updated column to floors table...");
+  db.prepare("ALTER TABLE floors ADD COLUMN last_updated TEXT").run();
+}
+
 console.log("[DB] Database initialized successfully");
+
+// Helper for logging
+function logAction(userId: number | null, userEmail: string | null, action: string, details: string) {
+  try {
+    db.prepare("INSERT INTO logs (user_id, user_email, action, details, timestamp) VALUES (?, ?, ?, ?, ?)").run(
+      userId, userEmail, action, details, new Date().toISOString()
+    );
+    // Cleanup logs older than 1 month
+    const oneMonthAgo = new Date();
+    oneMonthAgo.setMonth(oneMonthAgo.getMonth() - 1);
+    db.prepare("DELETE FROM logs WHERE timestamp < ?").run(oneMonthAgo.toISOString());
+  } catch (e) {
+    console.error("[Log] Failed to log action:", e);
+  }
+}
 
 // Default settings initialization
 const defaultSettings = {
@@ -116,8 +180,11 @@ const defaultSettings = {
   ip_whitelist: "[]",
   ip_blacklist: "[]",
   is_private: "false",
+  google_auth_enabled: "true",
+  local_login_enabled: "true",
   site_title: "OfficeMap",
   site_subtitle: "Interactive Workspace",
+  is_initialized: "false",
   theme_colors: JSON.stringify({
     primary: "#10b981",
     text: "#1c1917",
@@ -135,6 +202,16 @@ Object.entries(defaultSettings).forEach(([key, value]) => {
   }
 });
 
+try {
+  const adminPwd = db.prepare("SELECT value FROM settings WHERE key = 'admin_password'").get() as { value: string } | undefined;
+  if (adminPwd && adminPwd.value === 'admin') {
+    console.log("[DB] Updating default admin password to 'adminadmin'...");
+    db.prepare("UPDATE settings SET value = 'adminadmin' WHERE key = 'admin_password'").run();
+  }
+} catch (e) {
+  console.error("[DB] Failed to migrate admin password:", e);
+}
+
 async function startServer() {
   const app = express();
   const PORT = 3000;
@@ -151,6 +228,7 @@ async function startServer() {
 
   app.use(express.json());
   app.use("/uploads", express.static("uploads"));
+  app.set('trust proxy', true);
 
   app.get("/api/health", (req, res) => {
     res.json({ status: "ok" });
@@ -215,41 +293,67 @@ async function startServer() {
     next();
   });
 
-  // Auth middleware for admin routes
-  const adminAuth = (req: express.Request, res: express.Response, next: express.NextFunction) => {
+  // Auth middleware
+  const auth = (roles: ('admin' | 'editor')[]) => (req: any, res: express.Response, next: express.NextFunction) => {
     const password = (req.headers['x-admin-password'] as string || "").trim();
+    const token = (req.headers['x-auth-token'] as string || "").trim();
     
-    // Check DB for password first
+    // Check DB for password first (Master Admin)
     const dbPasswordRow = db.prepare("SELECT value FROM settings WHERE key = 'admin_password'").get() as { value: string } | undefined;
-    const expectedPassword = (dbPasswordRow?.value || process.env.ADMIN_PASSWORD || "admin").trim();
+    const expectedPassword = (dbPasswordRow?.value || process.env.ADMIN_PASSWORD || "adminadmin").trim();
     
     if (password === expectedPassword) {
-      next();
-    } else {
-      console.log(`[Auth] Unauthorized attempt with password: "${password}"`);
-      res.status(401).json({ error: "Unauthorized" });
+      req.user = { id: 0, email: 'masteradmin', isAdmin: true, isEditor: true };
+      return next();
     }
+
+    if (token) {
+      const session = db.prepare("SELECT * FROM sessions WHERE token = ?").get(token) as any;
+      if (session) {
+        if (session.user_id === 0 || session.user_id === null) {
+          req.user = { id: 0, email: 'masteradmin', isAdmin: true, isEditor: true };
+          return next(); // Master Admin
+        }
+        const user = db.prepare("SELECT * FROM users WHERE id = ?").get(session.user_id) as any;
+        if (user) {
+          req.user = { 
+            id: user.id, 
+            email: user.email, 
+            isAdmin: user.is_admin === 1, 
+            isEditor: user.is_editor === 1 || user.is_admin === 1 
+          };
+          
+          if (roles.includes('admin') && user.is_admin === 1) return next();
+          if (roles.includes('editor') && (user.is_editor === 1 || user.is_admin === 1)) return next();
+        }
+      }
+    }
+
+    console.log(`[Auth] Unauthorized attempt for roles ${roles}`);
+    res.status(401).json({ error: "Unauthorized" });
   };
+
+  const adminAuth = auth(['admin']);
+  const editorAuth = auth(['editor', 'admin']);
 
   // Backup & Restore
   app.get("/api/backup/export", adminAuth, (req, res) => {
     try {
-      const floors = db.prepare("SELECT * FROM floors").all();
-      const mapElements = db.prepare("SELECT * FROM map_elements").all();
-      const objectConfigs = db.prepare("SELECT * FROM object_configs").all();
-      const settings = db.prepare("SELECT * FROM settings").all();
-      const users = db.prepare("SELECT * FROM users").all();
+      const include = (req.query.include as string || "floors,mapElements,objectConfigs,settings,users,history,logs").split(',');
+      
+      const data: any = {};
+      if (include.includes('floors')) data.floors = db.prepare("SELECT * FROM floors").all();
+      if (include.includes('mapElements')) data.mapElements = db.prepare("SELECT * FROM map_elements").all();
+      if (include.includes('objectConfigs')) data.objectConfigs = db.prepare("SELECT * FROM object_configs").all();
+      if (include.includes('settings')) data.settings = db.prepare("SELECT * FROM settings").all();
+      if (include.includes('users')) data.users = db.prepare("SELECT * FROM users").all();
+      if (include.includes('history')) data.history = db.prepare("SELECT * FROM map_history").all();
+      if (include.includes('logs')) data.logs = db.prepare("SELECT * FROM logs").all();
 
       const backupData = {
-        version: "1.0",
+        version: "2.0",
         timestamp: new Date().toISOString(),
-        data: {
-          floors,
-          mapElements,
-          objectConfigs,
-          settings,
-          users
-        }
+        data
       };
 
       res.json(backupData);
@@ -260,45 +364,57 @@ async function startServer() {
   });
 
   app.post("/api/backup/import", adminAuth, (req, res) => {
-    const { data } = req.body;
+    const { data, include } = req.body; // include is an array of keys to restore
     if (!data) return res.status(400).json({ error: "No data provided" });
 
     const transaction = db.transaction(() => {
-      // Clear existing data
-      db.prepare("DELETE FROM map_elements").run();
-      db.prepare("DELETE FROM floors").run();
-      db.prepare("DELETE FROM object_configs").run();
-      db.prepare("DELETE FROM settings").run();
-      db.prepare("DELETE FROM users").run();
-
       // Restore floors
-      if (data.floors) {
-        const insertFloor = db.prepare("INSERT INTO floors (id, name, sort_order, background_url, background_x, background_y, background_scale, is_published) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-        data.floors.forEach((f: any) => insertFloor.run(f.id, f.name, f.sort_order, f.background_url, f.background_x, f.background_y, f.background_scale, f.is_published));
+      if (include.includes('floors') && data.floors) {
+        db.prepare("DELETE FROM floors").run();
+        const insertFloor = db.prepare("INSERT INTO floors (id, name, sort_order, background_url, background_x, background_y, background_scale, is_published, last_updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        data.floors.forEach((f: any) => insertFloor.run(f.id, f.name, f.sort_order, f.background_url, f.background_x, f.background_y, f.background_scale, f.is_published, f.last_updated));
       }
 
       // Restore map elements
-      if (data.mapElements) {
+      if (include.includes('mapElements') && data.mapElements) {
+        db.prepare("DELETE FROM map_elements").run();
         const insertElement = db.prepare("INSERT INTO map_elements (id, floor_id, type, data) VALUES (?, ?, ?, ?)");
         data.mapElements.forEach((e: any) => insertElement.run(e.id, e.floor_id, e.type, e.data));
       }
 
       // Restore object configs
-      if (data.objectConfigs) {
+      if (include.includes('objectConfigs') && data.objectConfigs) {
+        db.prepare("DELETE FROM object_configs").run();
         const insertConfig = db.prepare("INSERT INTO object_configs (id, name, type, enabled, mappings) VALUES (?, ?, ?, ?, ?)");
         data.objectConfigs.forEach((c: any) => insertConfig.run(c.id, c.name, c.type, c.enabled, c.mappings));
       }
 
       // Restore settings
-      if (data.settings) {
+      if (include.includes('settings') && data.settings) {
+        db.prepare("DELETE FROM settings").run();
         const insertSetting = db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)");
         data.settings.forEach((s: any) => insertSetting.run(s.key, s.value));
       }
 
       // Restore users
-      if (data.users) {
-        const insertUser = db.prepare("INSERT INTO users (id, email, is_admin, is_user, last_login) VALUES (?, ?, ?, ?, ?)");
-        data.users.forEach((u: any) => insertUser.run(u.id, u.email, u.is_admin, u.is_user, u.last_login));
+      if (include.includes('users') && data.users) {
+        db.prepare("DELETE FROM users").run();
+        const insertUser = db.prepare("INSERT INTO users (id, email, is_admin, is_user, is_editor, last_login, password) VALUES (?, ?, ?, ?, ?, ?, ?)");
+        data.users.forEach((u: any) => insertUser.run(u.id, u.email, u.is_admin, u.is_user, u.is_editor, u.last_login, u.password));
+      }
+
+      // Restore history
+      if (include.includes('history') && data.history) {
+        db.prepare("DELETE FROM map_history").run();
+        const insertHistory = db.prepare("INSERT INTO map_history (id, floor_id, data, updated_at, updated_by) VALUES (?, ?, ?, ?, ?)");
+        data.history.forEach((h: any) => insertHistory.run(h.id, h.floor_id, h.data, h.updated_at, h.updated_by));
+      }
+
+      // Restore logs
+      if (include.includes('logs') && data.logs) {
+        db.prepare("DELETE FROM logs").run();
+        const insertLog = db.prepare("INSERT INTO logs (id, user_id, user_email, action, details, timestamp) VALUES (?, ?, ?, ?, ?, ?)");
+        data.logs.forEach((l: any) => insertLog.run(l.id, l.user_id, l.user_email, l.action, l.details, l.timestamp));
       }
     });
 
@@ -317,35 +433,81 @@ async function startServer() {
     res.json(floors);
   });
 
-  app.post("/api/floors", adminAuth, upload.single('background'), (req: any, res) => {
+  app.get("/api/logs", adminAuth, (req: any, res) => {
+    const limit = parseInt(req.query.limit as string) || 50;
+    const page = parseInt(req.query.page as string) || 1;
+    const offset = (page - 1) * limit;
+    const logs = db.prepare("SELECT * FROM logs ORDER BY timestamp DESC LIMIT ? OFFSET ?").all(limit, offset);
+    const total = (db.prepare("SELECT COUNT(*) as count FROM logs").get() as any).count;
+    res.json({ logs, total });
+  });
+
+  app.get("/api/floors/:id/history", editorAuth, (req, res) => {
+    const history = db.prepare("SELECT * FROM map_history WHERE floor_id = ? ORDER BY updated_at DESC LIMIT 50").all(req.params.id);
+    res.json(history.map((h: any) => ({ ...h, data: JSON.parse(h.data) })));
+  });
+
+  app.post("/api/floors/:id/rollback", editorAuth, (req: any, res) => {
+    const { historyId } = req.body;
+    const history = db.prepare("SELECT * FROM map_history WHERE id = ?").get(historyId) as any;
+    if (!history) return res.status(404).json({ error: "History entry not found" });
+
+    const elements = JSON.parse(history.data);
+    const floorId = req.params.id;
+
+    const deleteStmt = db.prepare("DELETE FROM map_elements WHERE floor_id = ?");
+    const insertStmt = db.prepare("INSERT INTO map_elements (id, floor_id, type, data) VALUES (?, ?, ?, ?)");
+    const updateFloorStmt = db.prepare("UPDATE floors SET last_updated = ? WHERE id = ?");
+
+    const transaction = db.transaction(() => {
+      deleteStmt.run(floorId);
+      for (const el of elements) {
+        insertStmt.run(el.id, floorId, el.type, JSON.stringify(el.data));
+      }
+      updateFloorStmt.run(new Date().toISOString(), floorId);
+    });
+
+    transaction();
+    logAction(req.user.id, req.user.email, "Rollback Map", `Rolled back floor ${floorId} to version from ${history.updated_at}`);
+    res.json({ success: true });
+  });
+
+  app.post("/api/floors", editorAuth, upload.single('background'), (req: any, res) => {
     const { name, is_published } = req.body;
     const backgroundUrl = req.file ? `/uploads/${req.file.filename}` : null;
     const published = is_published === 'false' ? 0 : 1;
-    const result = db.prepare("INSERT INTO floors (name, sort_order, background_url, is_published) VALUES (?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM floors), ?, ?)").run(name, backgroundUrl, published);
-    res.json({ id: result.lastInsertRowid, background_url: backgroundUrl });
+    const now = new Date().toISOString();
+    const result = db.prepare("INSERT INTO floors (name, sort_order, background_url, is_published, last_updated) VALUES (?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM floors), ?, ?, ?)").run(name, backgroundUrl, published, now);
+    logAction(req.user.id, req.user.email, "Add Floor", `Added floor: ${name}`);
+    res.json({ id: result.lastInsertRowid, background_url: backgroundUrl, last_updated: now });
   });
 
-  app.put("/api/floors/:id", adminAuth, upload.single('background'), (req: any, res) => {
+  app.put("/api/floors/:id", editorAuth, upload.single('background'), (req: any, res) => {
     const { name, background_x, background_y, background_scale, is_published } = req.body;
     const floorId = req.params.id;
     const published = is_published === 'false' ? 0 : 1;
+    const now = new Date().toISOString();
     
     if (req.file) {
       const backgroundUrl = `/uploads/${req.file.filename}`;
-      db.prepare("UPDATE floors SET name = ?, background_url = ?, background_x = ?, background_y = ?, background_scale = ?, is_published = ? WHERE id = ?").run(
-        name, backgroundUrl, background_x || 0, background_y || 0, background_scale || 1, published, floorId
+      db.prepare("UPDATE floors SET name = ?, background_url = ?, background_x = ?, background_y = ?, background_scale = ?, is_published = ?, last_updated = ? WHERE id = ?").run(
+        name, backgroundUrl, background_x || 0, background_y || 0, background_scale || 1, published, now, floorId
       );
-      res.json({ success: true, background_url: backgroundUrl });
+      logAction(req.user.id, req.user.email, "Update Floor", `Updated floor ${floorId}: ${name} (with background)`);
+      res.json({ success: true, background_url: backgroundUrl, last_updated: now });
     } else {
-      db.prepare("UPDATE floors SET name = ?, background_x = ?, background_y = ?, background_scale = ?, is_published = ? WHERE id = ?").run(
-        name, background_x || 0, background_y || 0, background_scale || 1, published, floorId
+      db.prepare("UPDATE floors SET name = ?, background_x = ?, background_y = ?, background_scale = ?, is_published = ?, last_updated = ? WHERE id = ?").run(
+        name, background_x || 0, background_y || 0, background_scale || 1, published, now, floorId
       );
-      res.json({ success: true });
+      logAction(req.user.id, req.user.email, "Update Floor", `Updated floor ${floorId}: ${name}`);
+      res.json({ success: true, last_updated: now });
     }
   });
 
-  app.delete("/api/floors/:id", adminAuth, (req, res) => {
+  app.delete("/api/floors/:id", editorAuth, (req: any, res) => {
+    const floor = db.prepare("SELECT name FROM floors WHERE id = ?").get(req.params.id) as any;
     db.prepare("DELETE FROM floors WHERE id = ?").run(req.params.id);
+    logAction(req.user.id, req.user.email, "Delete Floor", `Deleted floor ${req.params.id}: ${floor?.name}`);
     res.json({ success: true });
   });
 
@@ -354,22 +516,34 @@ async function startServer() {
     res.json(elements.map((el: any) => ({ ...el, data: JSON.parse(el.data) })));
   });
 
-  app.post("/api/floors/:floorId/elements", adminAuth, (req, res) => {
+  app.post("/api/floors/:floorId/elements", editorAuth, (req: any, res) => {
     const { elements } = req.body; // Array of elements
     const floorId = req.params.floorId;
+    const now = new Date().toISOString();
 
     const deleteStmt = db.prepare("DELETE FROM map_elements WHERE floor_id = ?");
     const insertStmt = db.prepare("INSERT INTO map_elements (id, floor_id, type, data) VALUES (?, ?, ?, ?)");
+    const updateFloorStmt = db.prepare("UPDATE floors SET last_updated = ? WHERE id = ?");
+    const insertHistoryStmt = db.prepare("INSERT INTO map_history (floor_id, data, updated_at, updated_by) VALUES (?, ?, ?, ?)");
 
     const transaction = db.transaction((elements: any[]) => {
       deleteStmt.run(floorId);
       for (const el of elements) {
         insertStmt.run(el.id, floorId, el.type, JSON.stringify(el.data));
       }
+      updateFloorStmt.run(now, floorId);
+      insertHistoryStmt.run(floorId, JSON.stringify(elements), now, req.user.email);
+      
+      // Keep only last 50 history entries for this floor
+      const historyCount = (db.prepare("SELECT COUNT(*) as count FROM map_history WHERE floor_id = ?").get(floorId) as any).count;
+      if (historyCount > 50) {
+        db.prepare("DELETE FROM map_history WHERE floor_id = ? AND id IN (SELECT id FROM map_history WHERE floor_id = ? ORDER BY updated_at ASC LIMIT ?)").run(floorId, floorId, historyCount - 50);
+      }
     });
 
     transaction(elements);
-    res.json({ success: true });
+    logAction(req.user.id, req.user.email, "Edit Map", `Edited elements on floor ${floorId}`);
+    res.json({ success: true, last_updated: now });
   });
 
   app.get("/api/object-configs", (req, res) => {
@@ -381,24 +555,28 @@ async function startServer() {
     })));
   });
 
-  app.post("/api/object-configs", adminAuth, (req, res) => {
+  app.post("/api/object-configs", adminAuth, (req: any, res) => {
     const { name, type, enabled, mappings } = req.body;
     const result = db.prepare("INSERT INTO object_configs (name, type, enabled, mappings) VALUES (?, ?, ?, ?)").run(
       name, type, enabled ? 1 : 0, JSON.stringify(mappings)
     );
+    logAction(req.user.id, req.user.email, "Add Object Config", `Added object config: ${name}`);
     res.json({ id: result.lastInsertRowid });
   });
 
-  app.put("/api/object-configs/:id", adminAuth, (req, res) => {
+  app.put("/api/object-configs/:id", adminAuth, (req: any, res) => {
     const { name, type, enabled, mappings } = req.body;
     db.prepare("UPDATE object_configs SET name = ?, type = ?, enabled = ?, mappings = ? WHERE id = ?").run(
       name, type, enabled ? 1 : 0, JSON.stringify(mappings), req.params.id
     );
+    logAction(req.user.id, req.user.email, "Update Object Config", `Updated object config ${req.params.id}: ${name}`);
     res.json({ success: true });
   });
 
-  app.delete("/api/object-configs/:id", adminAuth, (req, res) => {
+  app.delete("/api/object-configs/:id", adminAuth, (req: any, res) => {
+    const config = db.prepare("SELECT name FROM object_configs WHERE id = ?").get(req.params.id) as any;
     db.prepare("DELETE FROM object_configs WHERE id = ?").run(req.params.id);
+    logAction(req.user.id, req.user.email, "Delete Object Config", `Deleted object config ${req.params.id}: ${config?.name}`);
     res.json({ success: true });
   });
 
@@ -491,15 +669,76 @@ async function startServer() {
   });
 
   app.post("/api/verify-password", (req, res) => {
+    const login = (req.body.login || "").trim();
     const password = (req.body.password || "").trim();
-    const dbPasswordRow = db.prepare("SELECT value FROM settings WHERE key = 'admin_password'").get() as { value: string } | undefined;
-    const expectedPassword = (dbPasswordRow?.value || process.env.ADMIN_PASSWORD || "admin").trim();
     
-    if (password === expectedPassword) {
-      res.json({ success: true, isAdmin: true, isUser: true });
+    // Master Admin Login
+    if (login === 'masteradmin') {
+      const dbPasswordRow = db.prepare("SELECT value FROM settings WHERE key = 'admin_password'").get() as { value: string } | undefined;
+      const expectedPassword = (dbPasswordRow?.value || process.env.ADMIN_PASSWORD || "adminadmin").trim();
+      
+      if (password === expectedPassword) {
+        const token = crypto.randomUUID();
+        db.prepare("INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)").run(token, null, new Date().toISOString());
+        return res.json({ success: true, token, isAdmin: true, isUser: true, email: 'masteradmin' });
+      } else {
+        console.log(`[Auth] Master Admin login failed.`);
+        return res.status(401).json({ success: false, error: "Invalid credentials" });
+      }
+    }
+
+    // Local User Login
+    const localLoginEnabledRow = db.prepare("SELECT value FROM settings WHERE key = 'local_login_enabled'").get() as { value: string } | undefined;
+    const localLoginEnabled = localLoginEnabledRow?.value !== 'false';
+
+    if (!localLoginEnabled) {
+      return res.status(401).json({ success: false, error: "Local login is disabled" });
+    }
+
+    const user = db.prepare("SELECT * FROM users WHERE email = ?").get(login) as any;
+    if (user && user.password && user.password === password) {
+      const token = crypto.randomUUID();
+      db.prepare("INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)").run(token, user.id, new Date().toISOString());
+      return res.json({ 
+        success: true, 
+        token,
+        isAdmin: user.is_admin === 1, 
+        isUser: user.is_user === 1,
+        email: user.email
+      });
+    }
+
+    return res.status(401).json({ success: false, error: "Invalid credentials" });
+  });
+
+  app.post("/api/change-password", (req: any, res) => {
+    const { oldPassword, newPassword } = req.body;
+    const token = req.headers['x-auth-token'] as string;
+    
+    if (!token) return res.status(401).json({ error: "Unauthorized" });
+    
+    const session = db.prepare("SELECT * FROM sessions WHERE token = ?").get(token) as any;
+    if (!session) return res.status(401).json({ error: "Invalid session" });
+    
+    if (session.user_id === 0 || session.user_id === null) {
+      // Master admin
+      const dbPasswordRow = db.prepare("SELECT value FROM settings WHERE key = 'admin_password'").get() as { value: string } | undefined;
+      const currentPw = (dbPasswordRow?.value || process.env.ADMIN_PASSWORD || "admin").trim();
+      if (oldPassword !== currentPw) return res.status(400).json({ error: "Incorrect old password" });
+      
+      db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('admin_password', ?)").run(newPassword);
+      logAction(0, 'masteradmin', "Change Password", "Master admin changed password");
+      return res.json({ success: true });
     } else {
-      console.log(`[Auth] Password verification failed. Expected: "${expectedPassword}", Got: "${password}"`);
-      res.status(401).json({ success: false });
+      // Local user
+      const user = db.prepare("SELECT * FROM users WHERE id = ?").get(session.user_id) as any;
+      if (!user) return res.status(404).json({ error: "User not found" });
+      
+      if (user.password !== oldPassword) return res.status(400).json({ error: "Incorrect old password" });
+      
+      db.prepare("UPDATE users SET password = ? WHERE id = ?").run(newPassword, user.id);
+      logAction(user.id, user.email, "Change Password", `User ${user.email} changed password`);
+      return res.json({ success: true });
     }
   });
 
@@ -510,32 +749,43 @@ async function startServer() {
       ...u,
       isAdmin: u.is_admin === 1,
       isUser: u.is_user === 1,
+      isEditor: u.is_editor === 1,
       lastLogin: u.last_login
     })));
   });
 
-  app.post("/api/users", adminAuth, (req, res) => {
-    const { email, isAdmin, isUser } = req.body;
+  app.post("/api/users", adminAuth, (req: any, res) => {
+    const { email, isAdmin, isUser, isEditor, password } = req.body;
     try {
-      const result = db.prepare("INSERT INTO users (email, is_admin, is_user) VALUES (?, ?, ?)").run(
-        email, isAdmin ? 1 : 0, isUser ? 1 : 0
+      const result = db.prepare("INSERT INTO users (email, is_admin, is_user, is_editor, password) VALUES (?, ?, ?, ?, ?)").run(
+        email, isAdmin ? 1 : 0, isUser ? 1 : 0, isEditor ? 1 : 0, password || null
       );
+      logAction(req.user.id, req.user.email, "Add User", `Added user: ${email} (Admin: ${isAdmin}, User: ${isUser}, Editor: ${isEditor})`);
       res.json({ id: result.lastInsertRowid });
     } catch (e) {
       res.status(400).json({ error: "User already exists" });
     }
   });
 
-  app.put("/api/users/:id", adminAuth, (req, res) => {
-    const { email, isAdmin, isUser } = req.body;
-    db.prepare("UPDATE users SET email = ?, is_admin = ?, is_user = ? WHERE id = ?").run(
-      email, isAdmin ? 1 : 0, isUser ? 1 : 0, req.params.id
-    );
+  app.put("/api/users/:id", adminAuth, (req: any, res) => {
+    const { email, isAdmin, isUser, isEditor, password } = req.body;
+    if (password) {
+      db.prepare("UPDATE users SET email = ?, is_admin = ?, is_user = ?, is_editor = ?, password = ? WHERE id = ?").run(
+        email, isAdmin ? 1 : 0, isUser ? 1 : 0, isEditor ? 1 : 0, password, req.params.id
+      );
+    } else {
+      db.prepare("UPDATE users SET email = ?, is_admin = ?, is_user = ?, is_editor = ? WHERE id = ?").run(
+        email, isAdmin ? 1 : 0, isUser ? 1 : 0, isEditor ? 1 : 0, req.params.id
+      );
+    }
+    logAction(req.user.id, req.user.email, "Update User", `Updated user ${req.params.id}: ${email}`);
     res.json({ success: true });
   });
 
-  app.delete("/api/users/:id", adminAuth, (req, res) => {
+  app.delete("/api/users/:id", adminAuth, (req: any, res) => {
+    const user = db.prepare("SELECT email FROM users WHERE id = ?").get(req.params.id) as any;
     db.prepare("DELETE FROM users WHERE id = ?").run(req.params.id);
+    logAction(req.user.id, req.user.email, "Delete User", `Deleted user ${req.params.id}: ${user?.email}`);
     res.json({ success: true });
   });
 
@@ -543,7 +793,8 @@ async function startServer() {
   app.get("/api/settings/public", (req, res) => {
     const keys = [
       'system_enabled', 'is_private', 'site_title', 'site_subtitle', 
-      'theme_colors', 'logo_url', 'google_oauth_client_id'
+      'theme_colors', 'logo_url', 'google_oauth_client_id',
+      'google_auth_enabled', 'local_login_enabled', 'is_initialized'
     ];
     const settings = db.prepare(`SELECT * FROM settings WHERE key IN (${keys.map(() => '?').join(',')})`).all(...keys) as { key: string, value: string }[];
     const result: Record<string, any> = {};
@@ -561,7 +812,12 @@ async function startServer() {
       // Don't send password back
       if (s.key !== 'admin_password') {
         if (s.key === 'google_oauth_tokens') {
-          result[s.key] = s.value ? JSON.parse(s.value) : null;
+          // Do not send tokens to frontend
+          result.google_auth_connected = !!s.value;
+          if (s.value) {
+             const adminUser = db.prepare("SELECT email FROM users WHERE is_admin = 1 ORDER BY id ASC LIMIT 1").get() as any;
+             if (adminUser) result.google_auth_email = adminUser.email;
+          }
         } else {
           result[s.key] = s.value;
         }
@@ -570,126 +826,238 @@ async function startServer() {
     res.json(result);
   });
 
-  app.post("/api/settings", adminAuth, (req, res) => {
+  app.post("/api/settings", adminAuth, (req: any, res) => {
     const { key, value } = req.body;
     db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run(key, value);
+    logAction(req.user.id, req.user.email, "Update Setting", `Updated setting: ${key}`);
     res.json({ success: true });
   });
 
   // Google OAuth2 Routes
   const getRedirectUri = (req: express.Request) => {
+    // Check for app_url setting first
+    const appUrlRow = db.prepare("SELECT value FROM settings WHERE key = 'app_url'").get() as { value: string } | undefined;
+    if (appUrlRow?.value) {
+      // Ensure no trailing slash
+      const baseUrl = appUrlRow.value.replace(/\/$/, '');
+      return `${baseUrl}/api/auth/google/callback`;
+    }
+
+    // If client sends specific redirect_uri, use it
+    if (req.query.redirect_uri) {
+      return req.query.redirect_uri as string;
+    }
+    if (req.query.origin) {
+      return `${req.query.origin}/api/auth/google/callback`;
+    }
+    
+    // Fallback to server-side construction
     const host = req.get('host');
-    const protocol = host?.includes('localhost') ? 'http' : 'https';
+    const protocol = req.protocol === 'http' && host?.includes('localhost') ? 'http' : 'https';
     return `${protocol}://${host}/api/auth/google/callback`;
   };
 
   app.get("/api/auth/google/url", (req, res) => {
+    const googleAuthEnabledRow = db.prepare("SELECT value FROM settings WHERE key = 'google_auth_enabled'").get() as { value: string } | undefined;
+    if (googleAuthEnabledRow?.value === 'false') {
+      return res.status(403).json({ error: "Google Auth is disabled" });
+    }
+
     const clientIdRow = db.prepare("SELECT value FROM settings WHERE key = 'google_oauth_client_id'").get() as { value: string } | undefined;
-    if (!clientIdRow) {
-      return res.status(400).json({ error: "Google Client ID not configured" });
+    const clientId = clientIdRow?.value || process.env.GOOGLE_OAUTH_CLIENT_ID;
+
+    if (!clientId) {
+      return res.status(400).json({ error: "Google OAuth Client ID not configured" });
     }
 
     const redirectUri = getRedirectUri(req);
-    const params = new URLSearchParams({
-      client_id: clientIdRow.value,
-      redirect_uri: redirectUri,
-      response_type: 'code',
-      scope: 'https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile',
-      access_type: 'offline',
-      prompt: 'consent',
-    });
+    console.log("[OAuth] Generating URL with redirect_uri:", redirectUri);
 
-    res.json({ url: `https://accounts.google.com/o/oauth2/v2/auth?${params}` });
+    // Encode redirectUri in state to preserve it across the callback
+    const state = Buffer.from(JSON.stringify({ redirectUri })).toString('base64');
+
+    const scope = [
+      'https://www.googleapis.com/auth/spreadsheets.readonly',
+      'https://www.googleapis.com/auth/userinfo.email',
+      'https://www.googleapis.com/auth/userinfo.profile'
+    ].join(' ');
+
+    const url = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent(scope)}&access_type=offline&prompt=consent&state=${state}`;
+    
+    res.json({ url });
   });
 
   app.get("/api/auth/google/callback", async (req, res) => {
-    const { code } = req.query;
-    if (!code) return res.status(400).send("No code provided");
-
-    const clientIdRow = db.prepare("SELECT value FROM settings WHERE key = 'google_oauth_client_id'").get() as { value: string } | undefined;
-    const clientSecretRow = db.prepare("SELECT value FROM settings WHERE key = 'google_oauth_client_secret'").get() as { value: string } | undefined;
-
-    if (!clientIdRow || !clientSecretRow) {
-      return res.status(500).send("OAuth not configured");
+    const googleAuthEnabledRow = db.prepare("SELECT value FROM settings WHERE key = 'google_auth_enabled'").get() as { value: string } | undefined;
+    if (googleAuthEnabledRow?.value === 'false') {
+      return res.status(403).send("Google Auth is disabled");
     }
 
-    const redirectUri = getRedirectUri(req);
+    const { code, state } = req.query;
+    if (!code) return res.status(400).send("No code provided");
 
     try {
-      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      let redirectUri = getRedirectUri(req);
+      
+      // Try to recover redirectUri from state
+      if (state) {
+        try {
+          const stateData = JSON.parse(Buffer.from(state as string, 'base64').toString());
+          if (stateData.redirectUri) {
+            redirectUri = stateData.redirectUri;
+            console.log("[OAuth] Recovered redirect_uri from state:", redirectUri);
+          }
+        } catch (e) {
+          console.error("[OAuth] Failed to parse state:", e);
+        }
+      } else {
+        console.log("[OAuth] No state provided, using fallback redirect_uri:", redirectUri);
+      }
+
+      const clientIdRow = db.prepare("SELECT value FROM settings WHERE key = 'google_oauth_client_id'").get() as { value: string } | undefined;
+      const clientSecretRow = db.prepare("SELECT value FROM settings WHERE key = 'google_oauth_client_secret'").get() as { value: string } | undefined;
+      
+      const clientId = clientIdRow?.value || process.env.GOOGLE_OAUTH_CLIENT_ID;
+      const clientSecret = clientSecretRow?.value || process.env.GOOGLE_OAUTH_CLIENT_SECRET;
+
+      if (!clientId || !clientSecret) {
+        return res.status(500).send("Missing OAuth credentials configuration");
+      }
+
+      // Exchange code for tokens
+      const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
           code: code as string,
-          client_id: clientIdRow.value,
-          client_secret: clientSecretRow.value,
+          client_id: clientId,
+          client_secret: clientSecret,
           redirect_uri: redirectUri,
-          grant_type: 'authorization_code',
-        }),
+          grant_type: 'authorization_code'
+        })
       });
 
-      const tokens = await tokenRes.json();
-      if (tokens.error) {
-        return res.status(500).send(`Token exchange error: ${tokens.error_description || tokens.error}`);
-      }
-
-      // Get user info from Google
-      const userRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
-        headers: { 'Authorization': `Bearer ${tokens.access_token}` }
-      });
-      const googleUser = await userRes.json();
-      const email = googleUser.email;
-
-      // Check if user exists in our DB
-      const user = db.prepare("SELECT * FROM users WHERE email = ?").get(email) as any;
+      const tokens = await tokenResponse.json();
       
-      if (!user) {
-        return res.status(401).send(`
-          <html>
-            <body>
-              <script>
-                if (window.opener) {
-                  window.opener.postMessage({ type: 'OAUTH_AUTH_ERROR', error: 'User not found in authorized list' }, '*');
-                  window.close();
-                } else {
-                  window.location.href = '/?error=unauthorized';
-                }
-              </script>
-              <p>Unauthorized. Your email ${email} is not in the authorized list.</p>
-            </body>
-          </html>
-        `);
+      if (tokens.error) {
+        console.error("Token exchange error:", tokens);
+        return res.status(400).send(`Authentication failed: ${tokens.error_description || tokens.error}. Redirect URI used: ${redirectUri}`);
       }
 
-      // Update last login
-      db.prepare("UPDATE users SET last_login = ? WHERE id = ?").run(new Date().toISOString(), user.id);
+      // Get user info
+      const userResponse = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+        headers: { Authorization: `Bearer ${tokens.access_token}` }
+      });
+      const userData = await userResponse.json();
+
+      // Store tokens
       db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run('google_oauth_tokens', JSON.stringify(tokens));
+      
+      // Check if user exists, if not create/update
+      // Logic: If this is the FIRST user, make them admin. 
+      // Or if they match an existing admin email, log them in.
+      // For now, we just want to store the tokens for the SYSTEM to use for sheets.
+      // BUT, we also want to log the user in.
+
+      let user = db.prepare("SELECT * FROM users WHERE email = ?").get(userData.email) as any;
+      let isAdmin = false;
+
+      if (!user) {
+        // Check if any users exist
+        const userCount = (db.prepare("SELECT COUNT(*) as count FROM users").get() as any).count;
+        isAdmin = userCount === 0; // First user is admin
+        
+        const result = db.prepare("INSERT INTO users (email, is_admin, is_user, last_login) VALUES (?, ?, ?, ?)").run(
+          userData.email, isAdmin ? 1 : 0, 1, new Date().toISOString()
+        );
+        user = { id: result.lastInsertRowid, email: userData.email, is_admin: isAdmin ? 1 : 0, is_user: 1 };
+      } else {
+        isAdmin = user.is_admin === 1;
+        db.prepare("UPDATE users SET last_login = ? WHERE id = ?").run(new Date().toISOString(), user.id);
+      }
+
+      // Create session
+      const token = Math.random().toString(36).substring(2) + Math.random().toString(36).substring(2);
+      db.prepare("INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)").run(token, user.id, new Date().toISOString());
+
+      // Send success message to window opener
+      const responseData = {
+        type: 'OAUTH_AUTH_SUCCESS',
+        user: {
+          email: user.email,
+          isAdmin: !!user.is_admin,
+          isUser: !!user.is_user
+        },
+        token
+      };
 
       res.send(`
         <html>
           <body>
             <script>
               if (window.opener) {
-                window.opener.postMessage({ 
-                  type: 'OAUTH_AUTH_SUCCESS', 
-                  user: { 
-                    email: '${email}', 
-                    isAdmin: ${user.is_admin === 1}, 
-                    isUser: ${user.is_user === 1} 
-                  } 
-                }, '*');
+                window.opener.postMessage(${JSON.stringify(responseData)}, '*');
                 window.close();
               } else {
-                window.location.href = '/';
+                document.write('Authentication successful. You can close this window.');
               }
             </script>
-            <p>Authentication successful. This window should close automatically.</p>
           </body>
         </html>
       `);
+
     } catch (error) {
       console.error("OAuth callback error:", error);
-      res.status(500).send("Internal Server Error");
+      res.status(500).send("Authentication failed");
+    }
+  });
+
+  app.post("/api/test-integration", adminAuth, async (req, res) => {
+    const { type } = req.body; // 'oauth' or 'apikey'
+    
+    try {
+      if (type === 'oauth') {
+        const tokensRow = db.prepare("SELECT value FROM settings WHERE key = 'google_oauth_tokens'").get() as { value: string } | undefined;
+        if (!tokensRow?.value) {
+          return res.json({ success: false, message: "OAuth tokens missing. Please connect Google Account first." });
+        }
+        const tokens = JSON.parse(tokensRow.value);
+        
+        // Test token validity by fetching user info
+        const userResponse = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+          headers: { Authorization: `Bearer ${tokens.access_token}` }
+        });
+        
+        if (!userResponse.ok) {
+           // Try refresh? For test, just report failure
+           return res.json({ success: false, message: "OAuth token invalid or expired. Please reconnect." });
+        }
+        
+        const userData = await userResponse.json();
+        return res.json({ success: true, message: `OAuth Valid. Connected as ${userData.email}` });
+      } 
+      
+      if (type === 'apikey') {
+        const apiKeyRow = db.prepare("SELECT value FROM settings WHERE key = 'google_api_key'").get() as { value: string } | undefined;
+        const apiKey = apiKeyRow?.value;
+        
+        if (!apiKey) {
+          return res.json({ success: false, message: "API Key missing." });
+        }
+
+        // Test API key with a dummy request (e.g. get a public sheet info, or just any public API)
+        // Since we don't have a sheet ID, we can't fully test sheets access, but we can test the key validity?
+        // Actually, without a sheet ID, it's hard to test the Sheets API specifically.
+        // We'll just return success if it's present for now, or try to list something generic if possible.
+        // Better: Just check if it's not empty.
+        return res.json({ success: true, message: "API Key is configured." });
+      }
+
+      return res.status(400).json({ error: "Invalid test type" });
+
+    } catch (error: any) {
+      console.error("Integration test error:", error);
+      res.json({ success: false, message: error.message });
     }
   });
 

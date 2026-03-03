@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Stage, Layer, Rect, Line, Group, Text, Circle, Transformer, Image as KonvaImage, RegularPolygon } from 'react-konva';
-import { MapElement, ObjectConfig, Floor } from '../types';
-import { LucideIcon, MousePointer2, Square, Minus, Table, Box, Trash2, Save, Undo2, ZoomIn, ZoomOut, CheckCircle2, Target, Move, Circle as CircleIcon, Palette, Copy, ChevronUp, ChevronDown, Image as ImageIcon, ImagePlus, Type, Bold, Italic, AlignCenter, Triangle } from 'lucide-react';
+import { MapElement, ObjectConfig, Floor, MapHistoryEntry } from '../types';
+import { LucideIcon, MousePointer2, Square, Minus, Table, Box, Trash2, Save, Undo2, ZoomIn, ZoomOut, CheckCircle2, Target, Move, Circle as CircleIcon, Palette, Copy, ChevronUp, ChevronDown, Image as ImageIcon, ImagePlus, Type, Bold, Italic, AlignCenter, Triangle, History as HistoryIcon, X, Loader2, Clock, User } from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
 import axios from 'axios';
 
 import { MapBackground } from './MapBackground';
@@ -12,6 +13,8 @@ interface MapEditorProps {
   objectConfigs: ObjectConfig[];
   onSave: (elements: Partial<MapElement>[], backgroundTransform?: { x: number, y: number, scale: number }) => void;
   adminPassword: string;
+  sessionToken?: string | null;
+  onDirtyChange?: (isDirty: boolean) => void;
 }
 
 type Tool = 'select' | 'line' | 'shapes' | 'object' | 'image' | 'text';
@@ -26,8 +29,9 @@ const ImageElement = ({ url, ...props }: any) => {
   return <KonvaImage image={image} {...props} />;
 };
 
-export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialElements, objectConfigs, onSave, adminPassword: password }) => {
+export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialElements, objectConfigs, onSave, adminPassword: password, sessionToken, onDirtyChange }) => {
   const [elements, setElements] = useState<any[]>(initialElements.map(el => ({ ...el, ...el.data })));
+  const [initialState, setInitialState] = useState<any[]>(initialElements.map(el => ({ ...el, ...el.data })));
   const [history, setHistory] = useState<any[][]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [tool, setTool] = useState<Tool>('select');
@@ -37,6 +41,53 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
   const [objectId, setObjectId] = useState('');
   const [scale, setScale] = useState(1);
   const [isSaved, setIsSaved] = useState(false);
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [floorHistory, setFloorHistory] = useState<MapHistoryEntry[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+
+  const fetchFloorHistory = async () => {
+    setLoadingHistory(true);
+    try {
+      const headers: any = {};
+      if (password) headers['x-admin-password'] = password;
+      if (sessionToken) headers['x-auth-token'] = sessionToken;
+      const res = await axios.get(`/api/floors/${floor.id}/history`, { headers });
+      setFloorHistory(res.data);
+    } catch (err) {
+      console.error('Failed to fetch floor history', err);
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  const handleRollback = async (historyId: number) => {
+    if (!confirm('Are you sure you want to rollback to this version? Current unsaved changes will be lost.')) return;
+    try {
+      const headers: any = {};
+      if (password) headers['x-admin-password'] = password;
+      if (sessionToken) headers['x-auth-token'] = sessionToken;
+      const res = await axios.post(`/api/floors/${floor.id}/rollback`, { historyId }, { headers });
+      
+      // Update local state with rolled back elements
+      const rolledBackElements = res.data.elements.map((el: any) => ({ ...el, ...el.data }));
+      setElements(rolledBackElements);
+      setInitialState(rolledBackElements);
+      setShowHistoryModal(false);
+      alert('Rollback successful!');
+    } catch (err) {
+      console.error('Rollback failed', err);
+      alert('Rollback failed');
+    }
+  };
+
+  // Check for unsaved changes
+  useEffect(() => {
+    if (onDirtyChange) {
+      // Simple comparison - in a real app might need deep comparison ignoring some fields
+      const isDirty = JSON.stringify(elements) !== JSON.stringify(initialState);
+      onDirtyChange(isDirty);
+    }
+  }, [elements, initialState, onDirtyChange]);
 
   // New states for shapes and colors
   const [furnitureShape, setFurnitureShape] = useState<'rect' | 'circle' | 'triangle'>('rect');
@@ -83,7 +134,9 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
   });
 
   useEffect(() => {
-    setElements(initialElements.map(el => ({ ...el, ...el.data })));
+    const init = initialElements.map(el => ({ ...el, ...el.data }));
+    setElements(init);
+    setInitialState(init);
     setBgTransform({
       x: floor.background_x || 0,
       y: floor.background_y || 0,
@@ -297,9 +350,11 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
     formData.append('file', file);
 
     try {
-      const res = await axios.post('/api/upload', formData, {
-        headers: { 'x-admin-password': password, 'Content-Type': 'multipart/form-data' }
-      });
+      const headers: any = { 'Content-Type': 'multipart/form-data' };
+      if (password) headers['x-admin-password'] = password;
+      if (sessionToken) headers['x-auth-token'] = sessionToken;
+
+      const res = await axios.post('/api/upload', formData, { headers });
       
       // Load image to get dimensions
       const img = new window.Image();
@@ -699,6 +754,16 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
           </div>
 
           <div className="ml-auto flex items-center gap-2">
+             <button
+              onClick={() => {
+                fetchFloorHistory();
+                setShowHistoryModal(true);
+              }}
+              className="p-2 text-stone-600 hover:bg-stone-100 rounded-md transition-colors"
+              title="Map History"
+            >
+              <HistoryIcon size={20} />
+            </button>
              <button
               onClick={handleUndo}
               disabled={history.length === 0}
@@ -1245,6 +1310,62 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
           </Stage>
         </div>
       </div>
+      {/* History Modal */}
+      <AnimatePresence>
+        {showHistoryModal && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden flex flex-col max-h-[80vh]"
+            >
+              <div className="p-6 border-b border-stone-100 flex items-center justify-between bg-stone-50">
+                <h3 className="font-bold text-stone-900 flex items-center gap-2">
+                  <HistoryIcon size={20} className="text-amber-600" />
+                  Map Version History
+                </h3>
+                <button onClick={() => setShowHistoryModal(false)} className="p-2 hover:bg-stone-200 rounded-full transition-colors">
+                  <X size={20} />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-4 space-y-2">
+                {loadingHistory ? (
+                  <div className="flex items-center justify-center py-12">
+                    <Loader2 className="animate-spin text-stone-400" size={32} />
+                  </div>
+                ) : floorHistory.length === 0 ? (
+                  <div className="text-center py-12 text-stone-400 italic">No history found for this floor.</div>
+                ) : (
+                  floorHistory.map((entry, index) => (
+                    <div key={entry.id} className="flex items-center justify-between p-4 bg-stone-50 rounded-xl border border-stone-100 hover:border-stone-300 transition-all group">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-bold text-stone-900">Version {floorHistory.length - index}</span>
+                          {index === 0 && <span className="text-[10px] bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full font-bold uppercase tracking-wider">Current</span>}
+                        </div>
+                        <div className="flex items-center gap-3 text-xs text-stone-500">
+                          <span className="flex items-center gap-1"><Clock size={12} /> {new Date(entry.updated_at).toLocaleString()}</span>
+                          <span className="flex items-center gap-1"><User size={12} /> {entry.updated_by}</span>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => handleRollback(entry.id)}
+                        className="px-4 py-2 bg-white border border-stone-200 text-stone-700 rounded-lg text-xs font-bold hover:bg-stone-900 hover:text-white hover:border-stone-900 transition-all opacity-0 group-hover:opacity-100"
+                      >
+                        Rollback
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+              <div className="p-4 border-t border-stone-100 bg-stone-50 flex justify-end">
+                <button onClick={() => setShowHistoryModal(false)} className="px-6 py-2 bg-stone-900 text-white rounded-xl font-bold text-xs">Close</button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

@@ -30,7 +30,7 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
   const [dimensions, setDimensions] = useState({ width: window.innerWidth, height: window.innerHeight });
   const [showLabelSelector, setShowLabelSelector] = useState(false);
   const [activeLabelConfig, setActiveLabelConfig] = useState<{ configId: number, fieldName: string } | null>(null);
-  const [labelsData, setLabelsData] = useState<Record<string, string>>({});
+  const [labelsData, setLabelsData] = useState<Record<string, { value: string, color?: string }>>({});
   const [fetchingLabels, setFetchingLabels] = useState(false);
   const [viewAsLabel, setViewAsLabel] = useState(false);
   const stageRef = useRef<any>(null);
@@ -120,9 +120,12 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
             if (targetRow) {
               mapping.fields.forEach(field => {
                 const colIndex = field.source.charCodeAt(0) - 65;
+                const value = targetRow[colIndex] || 'N/A';
+                const dynamicColor = field.dynamicData?.find(dd => dd.value === String(value))?.color;
                 allDetails.push({
                   label: field.name,
-                  value: targetRow[colIndex] || 'N/A'
+                  value: String(value),
+                  color: dynamicColor
                 });
               });
             }
@@ -141,9 +144,12 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
             if (target) {
               mapping.fields.forEach(field => {
                 const value = field.source.split('.').reduce((o, i) => o?.[i], target);
+                const valStr = value !== undefined ? String(value) : 'N/A';
+                const dynamicColor = field.dynamicData?.find(dd => dd.value === valStr)?.color;
                 allDetails.push({
                   label: field.name,
-                  value: value !== undefined ? String(value) : 'N/A'
+                  value: valStr,
+                  color: dynamicColor
                 });
               });
             }
@@ -176,7 +182,7 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
 
     setFetchingLabels(true);
     setActiveLabelConfig({ configId, fieldName });
-    const newLabelsData: Record<string, string> = {};
+    const newLabelsData: Record<string, { value: string, color?: string }> = {};
 
     try {
       const config = objectConfigs.find(c => c.id === configId);
@@ -200,7 +206,10 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
           rows.forEach((row: any) => {
             const id = String(row[idColIndex]);
             const val = String(row[colIndex] || '');
-            if (id && val) newLabelsData[id] = val;
+            if (id && val) {
+              const dynamicColor = field.dynamicData?.find(dd => dd.value === val)?.color;
+              newLabelsData[id] = { value: val, color: dynamicColor };
+            }
           });
         } else if (config.type === 'json' && mapping.jsonUrl) {
           const response = await axios.get(mapping.jsonUrl);
@@ -212,7 +221,10 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
           items.forEach((item: any) => {
             const id = String(item.id || item.objectId || item.ID);
             const val = String(field.source.split('.').reduce((o, i) => o?.[i], item) || '');
-            if (id && val) newLabelsData[id] = val;
+            if (id && val) {
+              const dynamicColor = field.dynamicData?.find(dd => dd.value === val)?.color;
+              newLabelsData[id] = { value: val, color: dynamicColor };
+            }
           });
         }
       }
@@ -467,11 +479,13 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
                 );
               }
               if (el.type === 'object') {
-                const labelText = activeLabelConfig?.configId === data.configId && labelsData[data.objectId] 
+                const labelData = activeLabelConfig?.configId === data.configId && labelsData[data.objectId] 
                   ? labelsData[data.objectId] 
                   : null;
                 
-                const textToShow = (labelText && !viewAsLabel) ? labelText : (data.publicId || data.objectId);
+                const textToShow = (labelData && !viewAsLabel) ? labelData.value : (data.publicId || data.objectId);
+                const dynamicFill = labelData?.color || data.fill || '#10b981';
+                const dynamicStroke = labelData?.color ? labelData.color : (data.stroke || '#059669');
 
                 return (
                   <Group
@@ -489,13 +503,13 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
                         height={data.height || 30}
                         x={-(data.width || 30) / 2}
                         y={-(data.height || 30) / 2}
-                        fill={data.fill || '#10b981'}
-                        stroke={data.stroke || '#059669'}
+                        fill={dynamicFill}
+                        stroke={dynamicStroke}
                         strokeWidth={2}
                         cornerRadius={4}
                       />
                     ) : (
-                      <Circle radius={data.radius || 12} fill={data.fill || '#10b981'} stroke={data.stroke || '#059669'} strokeWidth={2} />
+                      <Circle radius={data.radius || 12} fill={dynamicFill} stroke={dynamicStroke} strokeWidth={2} />
                     )}
                     <Text
                       text={textToShow}
@@ -510,7 +524,7 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
                       wrap="char"
                       ellipsis={true}
                     />
-                    {labelText && viewAsLabel && (
+                    {labelData && viewAsLabel && (
                       <Label 
                         y={-(data.height || 30) / 2}
                         opacity={0.9}
@@ -527,7 +541,7 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
                           shadowOffset={{x: 1, y: 1}}
                         />
                         <Text 
-                          text={labelText} 
+                          text={labelData.value} 
                           fontFamily="sans-serif"
                           fontSize={10} 
                           padding={6} 
@@ -574,7 +588,12 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
                       {objectData.details.map((d: any, i: number) => (
                         <div key={i} className="flex justify-between gap-4 text-xs">
                           <span className="text-stone-500 uppercase tracking-wider font-medium">{d.label}:</span>
-                          <span className="text-stone-900 font-semibold">{d.value}</span>
+                          <span 
+                            className="text-stone-900 font-semibold px-1.5 py-0.5 rounded"
+                            style={d.color ? { backgroundColor: d.color, color: '#fff' } : {}}
+                          >
+                            {d.value}
+                          </span>
                         </div>
                       ))}
                       {objectData.details.length === 0 && !loading && (

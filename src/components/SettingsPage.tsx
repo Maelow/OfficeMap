@@ -4,25 +4,46 @@ import {
   Key, Lock, Save, CheckCircle2, XCircle, Loader2, Database, Globe, ShieldCheck, 
   Settings, Share2, UserCheck, Plus, Trash2, Edit2, AlertCircle, Palette, 
   Type, Image as ImageIcon, ShieldAlert, Monitor, UserPlus, Users, Clock,
-  Check, X, Download, Upload, History
+  Check, X, Download, Upload, History, Menu, ChevronRight
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { UserAccount, SystemSettings } from '../types';
+import { UserAccount, SystemSettings, LogEntry } from '../types';
 
 interface SettingsPageProps {
   adminPassword?: string;
+  sessionToken?: string | null;
   loginMethod: 'password' | 'oauth';
   onSettingsUpdate?: () => void;
+  onDirtyChange?: (isDirty: boolean) => void;
 }
 
-export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, loginMethod, onSettingsUpdate }) => {
-  const [activeSection, setActiveSection] = useState<'general' | 'visual' | 'integration' | 'private' | 'backup'>('general');
+export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, sessionToken, loginMethod, onSettingsUpdate, onDirtyChange }) => {
+  const [activeSection, setActiveSection] = useState<'general' | 'visual' | 'integration' | 'private' | 'backup' | 'log'>('general');
+  const [pendingSection, setPendingSection] = useState<'general' | 'visual' | 'integration' | 'private' | 'backup' | 'log' | null>(null);
+  const [showInternalConfirm, setShowInternalConfirm] = useState(false);
+  const [initialSettings, setInitialSettings] = useState<SystemSettings | null>(null);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [logPage, setLogPage] = useState(1);
+  const [logLimit, setLogLimit] = useState(50);
+  const [logTotal, setLogTotal] = useState(0);
+  const [backupOptions, setBackupOptions] = useState({
+    floors: true,
+    mapElements: true,
+    objectConfigs: true,
+    settings: true,
+    users: true,
+    history: true,
+    logs: true
+  });
   const [settings, setSettings] = useState<SystemSettings>({
     systemEnabled: true,
     ipWhitelistEnabled: false,
     ipWhitelist: [],
     ipBlacklist: [],
     isPrivate: false,
+    googleAuthEnabled: true,
+    localLoginEnabled: true,
     siteTitle: 'OfficeMap',
     siteSubtitle: 'Interactive Workspace',
     themeColors: {
@@ -34,7 +55,33 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
       menuItem: '#ffffff'
     }
   });
-  
+
+  const isDirty = initialSettings ? JSON.stringify(settings) !== JSON.stringify(initialSettings) : false;
+
+  // Check for unsaved changes
+  useEffect(() => {
+    if (onDirtyChange) onDirtyChange(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  const handleSectionChange = (section: typeof activeSection) => {
+    if (activeSection === section) return;
+    if (isDirty) {
+      setPendingSection(section);
+      setShowInternalConfirm(true);
+      return;
+    }
+    setActiveSection(section);
+  };
+
+  const confirmSectionChange = () => {
+    if (pendingSection) {
+      setActiveSection(pendingSection);
+      setInitialSettings(settings); // Reset dirty state by making current settings the new initial
+      setPendingSection(null);
+    }
+    setShowInternalConfirm(false);
+  };
+
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -57,19 +104,25 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
   const fetchData = async () => {
     setLoading(true);
     try {
-      const headers = adminPassword ? { 'x-admin-password': adminPassword } : {};
-      const [settingsRes, usersRes] = await Promise.all([
+      const headers: any = {};
+      if (adminPassword) headers['x-admin-password'] = adminPassword;
+      if (sessionToken) headers['x-auth-token'] = sessionToken;
+      
+      const [settingsRes, usersRes, logsRes] = await Promise.all([
         axios.get('/api/settings', { headers }),
-        axios.get('/api/users', { headers })
+        axios.get('/api/users', { headers }),
+        axios.get(`/api/logs?page=${logPage}&limit=${logLimit}`, { headers })
       ]);
       
       const s = settingsRes.data;
-      setSettings({
+      const loadedSettings = {
         systemEnabled: s.system_enabled === 'true',
         ipWhitelistEnabled: s.ip_whitelist_enabled === 'true',
         ipWhitelist: JSON.parse(s.ip_whitelist || '[]'),
         ipBlacklist: JSON.parse(s.ip_blacklist || '[]'),
         isPrivate: s.is_private === 'true',
+        googleAuthEnabled: s.google_auth_enabled !== 'false',
+        localLoginEnabled: s.local_login_enabled !== 'false',
         logoUrl: s.logo_url,
         siteTitle: s.site_title || 'OfficeMap',
         siteSubtitle: s.site_subtitle || 'Interactive Workspace',
@@ -83,10 +136,17 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
         },
         googleApiKey: s.google_api_key,
         googleOauthClientId: s.google_oauth_client_id,
-        googleOauthClientSecret: s.google_oauth_client_secret
-      });
+        googleOauthClientSecret: s.google_oauth_client_secret,
+        googleAuthConnected: s.google_auth_connected,
+        googleAuthEmail: s.google_auth_email,
+        appUrl: s.app_url
+      };
       
+      setSettings(loadedSettings);
+      setInitialSettings(loadedSettings);
       setUsers(usersRes.data);
+      setLogs(logsRes.data.logs);
+      setLogTotal(logsRes.data.total);
     } catch (err) {
       console.error('Failed to fetch settings', err);
     } finally {
@@ -94,27 +154,85 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
     }
   };
 
+  useEffect(() => {
+    if (activeSection === 'log') {
+      fetchLogs();
+    }
+  }, [logPage, logLimit, activeSection]);
+
+  const fetchLogs = async () => {
+    try {
+      const headers: any = {};
+      if (adminPassword) headers['x-admin-password'] = adminPassword;
+      if (sessionToken) headers['x-auth-token'] = sessionToken;
+      const res = await axios.get(`/api/logs?page=${logPage}&limit=${logLimit}`, { headers });
+      setLogs(res.data.logs);
+      setLogTotal(res.data.total);
+    } catch (err) {
+      console.error('Failed to fetch logs', err);
+    }
+  };
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const formData = new FormData();
+    formData.append('file', file);
+
+    setSaving(true);
+    try {
+      const headers: any = {};
+      if (adminPassword) headers['x-admin-password'] = adminPassword;
+      if (sessionToken) headers['x-auth-token'] = sessionToken;
+
+      const res = await axios.post('/api/upload', formData, { headers });
+      const logoUrl = res.data.url;
+      
+      // Update settings with new logo URL
+      await axios.post('/api/settings', { key: 'logo_url', value: logoUrl }, { headers });
+      const newSettings = { ...settings, logoUrl };
+      setSettings(newSettings);
+      setInitialSettings(newSettings);
+      
+      if (onSettingsUpdate) onSettingsUpdate();
+      setSaveSuccess(true);
+      setTimeout(() => setSaveSuccess(false), 2000);
+    } catch (err) {
+      alert('Failed to upload logo');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSaveSettings = async () => {
     setSaving(true);
     try {
-      const headers = adminPassword ? { 'x-admin-password': adminPassword } : {};
+      const headers: any = {};
+      if (adminPassword) headers['x-admin-password'] = adminPassword;
+      if (sessionToken) headers['x-auth-token'] = sessionToken;
+
       const payload = [
         { key: 'system_enabled', value: String(settings.systemEnabled) },
         { key: 'ip_whitelist_enabled', value: String(settings.ipWhitelistEnabled) },
         { key: 'ip_whitelist', value: JSON.stringify(settings.ipWhitelist) },
         { key: 'ip_blacklist', value: JSON.stringify(settings.ipBlacklist) },
         { key: 'is_private', value: String(settings.isPrivate) },
+        { key: 'google_auth_enabled', value: String(settings.googleAuthEnabled) },
+        { key: 'local_login_enabled', value: String(settings.localLoginEnabled) },
         { key: 'site_title', value: settings.siteTitle },
         { key: 'site_subtitle', value: settings.siteSubtitle },
         { key: 'theme_colors', value: JSON.stringify(settings.themeColors) },
         { key: 'logo_url', value: settings.logoUrl || '' },
         { key: 'google_api_key', value: settings.googleApiKey || '' },
         { key: 'google_oauth_client_id', value: settings.googleOauthClientId || '' },
-        { key: 'google_oauth_client_secret', value: settings.googleOauthClientSecret || '' }
+        { key: 'google_oauth_client_secret', value: settings.googleOauthClientSecret || '' },
+        { key: 'app_url', value: settings.appUrl || '' }
       ];
 
       await Promise.all(payload.map(p => axios.post('/api/settings', p, { headers })));
       
+      setInitialSettings(settings);
       if (onSettingsUpdate) onSettingsUpdate();
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 2000);
@@ -129,7 +247,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
     if (!newPassword || newPassword !== confirmPassword) return;
     setSaving(true);
     try {
-      const headers = adminPassword ? { 'x-admin-password': adminPassword } : {};
+      const headers: any = {};
+      if (adminPassword) headers['x-admin-password'] = adminPassword;
+      if (sessionToken) headers['x-auth-token'] = sessionToken;
+
       await axios.post('/api/settings', { key: 'admin_password', value: newPassword }, { headers });
       setNewPassword('');
       setConfirmPassword('');
@@ -144,7 +265,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
 
   const handleUserAction = async (userData: any) => {
     try {
-      const headers = adminPassword ? { 'x-admin-password': adminPassword } : {};
+      const headers: any = {};
+      if (adminPassword) headers['x-admin-password'] = adminPassword;
+      if (sessionToken) headers['x-auth-token'] = sessionToken;
+
       if (showUserModal === 'new') {
         await axios.post('/api/users', userData, { headers });
       } else if (showUserModal) {
@@ -159,7 +283,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
 
   const handleDeleteUser = async (id: number) => {
     try {
-      const headers = adminPassword ? { 'x-admin-password': adminPassword } : {};
+      const headers: any = {};
+      if (adminPassword) headers['x-admin-password'] = adminPassword;
+      if (sessionToken) headers['x-auth-token'] = sessionToken;
+
       await axios.delete(`/api/users/${id}`, { headers });
       setShowDeleteConfirm(null);
       fetchData();
@@ -168,52 +295,89 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
     }
   };
 
-  const testIntegration = async () => {
-    setTestStatus({ status: 'loading' });
+  const handleConnectGoogle = async () => {
     try {
-      const headers = adminPassword ? { 'x-admin-password': adminPassword } : {};
+      const origin = window.location.origin;
+      const res = await axios.get(`/api/auth/google/url?origin=${encodeURIComponent(origin)}`);
+      const { url } = res.data;
       
-      if (!settings.googleApiKey && !settings.googleOauthClientId) {
-        throw new Error('No integration configured. Please provide an API Key or OAuth credentials.');
+      const width = 600;
+      const height = 700;
+      const left = window.screen.width / 2 - width / 2;
+      const top = window.screen.height / 2 - height / 2;
+      
+      const popup = window.open(
+        url, 
+        'google_oauth', 
+        `width=${width},height=${height},left=${left},top=${top}`
+      );
+
+      if (!popup) {
+        alert('Please allow popups to connect your Google account');
+        return;
       }
 
-      // Test 1: API Key if exists
-      if (settings.googleApiKey) {
-        try {
-          // Use a real spreadsheet ID or a known public one for testing
-          // This is a common public test sheet
-          const testSpreadsheetId = '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms';
-          const res = await axios.get('/api/sheets-data', { 
-            params: { spreadsheetId: testSpreadsheetId, range: 'Class Data!A1:B2' },
-            headers
-          });
-          
-          if (res.data.error) {
-            throw new Error(`API Key Error: ${res.data.error.message || 'Invalid Key'}`);
-          }
-        } catch (e: any) {
-          throw new Error(e.response?.data?.error || e.message || 'API Key test failed');
+      const handleMessage = (event: MessageEvent) => {
+        // Verify origin for security
+        if (event.origin !== window.location.origin) return;
+
+        if (event.data?.type === 'OAUTH_AUTH_SUCCESS') {
+          setSettings(prev => ({
+            ...prev,
+            googleAuthConnected: true,
+            googleAuthEmail: event.data.user.email
+          }));
+          setTestStatus({ status: 'success', message: `Connected successfully as ${event.data.user.email}` });
+          window.removeEventListener('message', handleMessage);
+        } else if (event.data?.type === 'OAUTH_AUTH_ERROR') {
+          setTestStatus({ status: 'error', message: event.data.error || 'Connection failed' });
+          window.removeEventListener('message', handleMessage);
         }
-      }
+      };
 
-      // Test 2: OAuth if exists
-      if (settings.googleOauthClientId) {
-        const res = await axios.get('/api/settings', { headers });
-        if (!res.data.google_oauth_tokens) {
-          throw new Error('OAuth tokens missing. Please connect Google Account first.');
-        }
-      }
+      window.addEventListener('message', handleMessage);
+    } catch (err) {
+      console.error('Failed to initiate Google connection:', err);
+      alert('Failed to initiate Google connection. Please check Client ID/Secret.');
+    }
+  };
 
-      setTestStatus({ status: 'success', message: 'All integrations verified successfully!' });
+  const [oauthTestStatus, setOauthTestStatus] = useState<{ status: 'idle' | 'loading' | 'success' | 'error'; message?: string }>({ status: 'idle' });
+  const [apiKeyTestStatus, setApiKeyTestStatus] = useState<{ status: 'idle' | 'loading' | 'success' | 'error'; message?: string }>({ status: 'idle' });
+
+  const testIntegration = async (type: 'oauth' | 'apikey') => {
+    const setStatus = type === 'oauth' ? setOauthTestStatus : setApiKeyTestStatus;
+    setStatus({ status: 'loading' });
+    
+    try {
+      const headers: any = {};
+      if (adminPassword) headers['x-admin-password'] = adminPassword;
+      if (sessionToken) headers['x-auth-token'] = sessionToken;
+      
+      const res = await axios.post('/api/test-integration', { type }, { headers });
+      
+      if (res.data.success) {
+        setStatus({ status: 'success', message: res.data.message });
+      } else {
+        setStatus({ status: 'error', message: res.data.message });
+      }
     } catch (err: any) {
-      setTestStatus({ status: 'error', message: err.message || 'Integration test failed' });
+      setStatus({ status: 'error', message: err.response?.data?.message || err.message || 'Test failed' });
     }
   };
 
   const handleExport = async () => {
     try {
-      const headers = adminPassword ? { 'x-admin-password': adminPassword } : {};
-      const res = await axios.get('/api/backup/export', { headers });
+      const headers: any = {};
+      if (adminPassword) headers['x-admin-password'] = adminPassword;
+      if (sessionToken) headers['x-auth-token'] = sessionToken;
+
+      const types = Object.entries(backupOptions)
+        .filter(([_, enabled]) => enabled)
+        .map(([type]) => type)
+        .join(',');
+
+      const res = await axios.get(`/api/backup/export?types=${types}`, { headers });
       
       const blob = new Blob([JSON.stringify(res.data, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -233,7 +397,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!confirm('Are you sure you want to restore from this backup? All current data will be overwritten.')) {
+    if (!confirm('Are you sure you want to restore from this backup? Selected data types will be overwritten.')) {
       e.target.value = '';
       return;
     }
@@ -244,8 +408,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
       reader.onload = async (event) => {
         try {
           const content = JSON.parse(event.target?.result as string);
-          const headers = adminPassword ? { 'x-admin-password': adminPassword } : {};
-          await axios.post('/api/backup/import', { data: content.data }, { headers });
+          const headers: any = {};
+          if (adminPassword) headers['x-admin-password'] = adminPassword;
+          if (sessionToken) headers['x-auth-token'] = sessionToken;
+
+          const types = Object.entries(backupOptions)
+            .filter(([_, enabled]) => enabled)
+            .map(([type]) => type)
+            .join(',');
+
+          await axios.post(`/api/backup/import?types=${types}`, { data: content.data }, { headers });
           
           alert('System restored successfully! The page will now reload.');
           window.location.reload();
@@ -270,61 +442,73 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
   }
 
   return (
-    <div className="flex h-full overflow-hidden" style={{ backgroundColor: 'var(--background-color)' }}>
+    <div className="flex flex-col md:flex-row h-full overflow-hidden" style={{ backgroundColor: 'var(--background-color)' }}>
       {/* Sidebar Menu */}
-      <div className="w-64 border-r border-stone-200 flex flex-col" style={{ backgroundColor: 'var(--menu-item-color)' }}>
-        <div className="p-6 border-b border-stone-100">
-          <h2 className="text-xl font-bold text-stone-900 flex items-center gap-2">
+      <div className="w-full md:w-64 border-b md:border-b-0 md:border-r border-stone-200 flex flex-row md:flex-col overflow-x-auto md:overflow-visible" style={{ backgroundColor: 'var(--menu-item-color)' }}>
+        <div className="p-4 md:p-6 border-r md:border-r-0 md:border-b border-stone-100 flex-shrink-0">
+          <h2 className="text-lg md:text-xl font-bold text-stone-900 flex items-center gap-2">
             <Settings size={20} className="text-stone-400" />
-            Settings
+            <span className="hidden md:inline">Settings</span>
           </h2>
         </div>
-        <nav className="flex-1 p-4 space-y-1">
+        <nav className="flex-1 p-2 md:p-4 flex md:flex-col gap-2 md:space-y-1 overflow-x-auto">
           <button
-            onClick={() => setActiveSection('general')}
-            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all ${activeSection === 'general' ? 'bg-stone-900 text-white shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
+            onClick={() => handleSectionChange('general')}
+            className={`flex-shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2 md:py-3 rounded-xl text-xs md:text-sm font-bold transition-all ${activeSection === 'general' ? 'bg-stone-900 text-white shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
             style={{ color: activeSection === 'general' ? '#fff' : 'var(--text-color)' }}
           >
-            <Monitor size={18} />
+            <Monitor size={16} className="md:w-[18px] md:h-[18px]" />
             General
           </button>
           <button
-            onClick={() => setActiveSection('visual')}
-            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all ${activeSection === 'visual' ? 'bg-stone-900 text-white shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
+            onClick={() => handleSectionChange('visual')}
+            className={`flex-shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2 md:py-3 rounded-xl text-xs md:text-sm font-bold transition-all ${activeSection === 'visual' ? 'bg-stone-900 text-white shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
             style={{ color: activeSection === 'visual' ? '#fff' : 'var(--text-color)' }}
           >
-            <Palette size={18} />
+            <Palette size={16} className="md:w-[18px] md:h-[18px]" />
             Visual
           </button>
+          
+          {loginMethod === 'password' && (
+            <button
+              onClick={() => handleSectionChange('integration')}
+              className={`flex-shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2 md:py-3 rounded-xl text-xs md:text-sm font-bold transition-all ${activeSection === 'integration' ? 'bg-stone-900 text-white shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
+              style={{ color: activeSection === 'integration' ? '#fff' : 'var(--text-color)' }}
+            >
+              <Share2 size={16} className="md:w-[18px] md:h-[18px]" />
+              Integration
+            </button>
+          )}
+
           <button
-            onClick={() => setActiveSection('integration')}
-            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all ${activeSection === 'integration' ? 'bg-stone-900 text-white shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
-            style={{ color: activeSection === 'integration' ? '#fff' : 'var(--text-color)' }}
-          >
-            <Share2 size={18} />
-            Integration
-          </button>
-          <button
-            onClick={() => setActiveSection('private')}
-            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all ${activeSection === 'private' ? 'bg-stone-900 text-white shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
+            onClick={() => handleSectionChange('private')}
+            className={`flex-shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2 md:py-3 rounded-xl text-xs md:text-sm font-bold transition-all ${activeSection === 'private' ? 'bg-stone-900 text-white shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
             style={{ color: activeSection === 'private' ? '#fff' : 'var(--text-color)' }}
           >
-            <Lock size={18} />
+            <Lock size={16} className="md:w-[18px] md:h-[18px]" />
             Private
           </button>
           <button
-            onClick={() => setActiveSection('backup')}
-            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all ${activeSection === 'backup' ? 'bg-stone-900 text-white shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
+            onClick={() => handleSectionChange('backup')}
+            className={`flex-shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2 md:py-3 rounded-xl text-xs md:text-sm font-bold transition-all ${activeSection === 'backup' ? 'bg-stone-900 text-white shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
             style={{ color: activeSection === 'backup' ? '#fff' : 'var(--text-color)' }}
           >
-            <History size={18} />
-            Backup & Restore
+            <History size={16} className="md:w-[18px] md:h-[18px]" />
+            Backup
+          </button>
+          <button
+            onClick={() => handleSectionChange('log')}
+            className={`flex-shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2 md:py-3 rounded-xl text-xs md:text-sm font-bold transition-all ${activeSection === 'log' ? 'bg-stone-900 text-white shadow-lg shadow-stone-200' : 'hover:bg-stone-100'}`}
+            style={{ color: activeSection === 'log' ? '#fff' : 'var(--text-color)' }}
+          >
+            <Database size={16} className="md:w-[18px] md:h-[18px]" />
+            Log
           </button>
         </nav>
       </div>
 
       {/* Content Area */}
-      <div className="flex-1 overflow-y-auto p-8">
+      <div className="flex-1 overflow-y-auto p-4 md:p-8">
         <div className="max-w-4xl mx-auto space-y-8">
           
           {/* General Section */}
@@ -345,6 +529,27 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
                     >
                       <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${settings.systemEnabled ? 'left-7' : 'left-1'}`} />
                     </button>
+                  </div>
+
+                  {/* App URL */}
+                  <div className="bg-white p-6 rounded-2xl border border-stone-200 shadow-sm flex flex-col gap-4">
+                    <div>
+                      <h4 className="font-bold text-stone-900">Application URL</h4>
+                      <p className="text-xs text-stone-500">
+                        Override the automatically detected URL. Useful if running behind a proxy or tunnel.
+                        Leave empty to auto-detect.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Globe size={16} className="text-stone-400" />
+                      <input
+                        type="text"
+                        placeholder="https://your-app-url.com"
+                        className="flex-1 px-4 py-2 bg-stone-50 border border-stone-200 rounded-xl text-stone-900 focus:ring-2 focus:ring-stone-900 transition-all text-sm"
+                        value={settings.appUrl || ''}
+                        onChange={e => setSettings({ ...settings, appUrl: e.target.value })}
+                      />
+                    </div>
                   </div>
 
                   {/* Private Mode */}
@@ -427,78 +632,24 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
                           )}
                         </div>
                         <div className="space-y-2">
-                          <button className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-xl text-xs font-bold transition-all">
+                          <label className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-xl text-xs font-bold transition-all cursor-pointer inline-block">
                             Upload Logo
-                          </button>
+                            <input type="file" className="hidden" accept="image/*" onChange={handleLogoUpload} />
+                          </label>
                           <button 
-                            onClick={() => setSettings({ ...settings, logoUrl: undefined })}
+                            onClick={() => {
+                              setSettings({ ...settings, logoUrl: undefined });
+                              // Also trigger save to remove it from DB
+                              const headers: any = {};
+                              if (adminPassword) headers['x-admin-password'] = adminPassword;
+                              if (sessionToken) headers['x-auth-token'] = sessionToken;
+                              
+                              axios.post('/api/settings', { key: 'logo_url', value: '' }, { headers });
+                            }}
                             className="block text-[10px] text-stone-400 hover:text-red-500 font-bold uppercase tracking-wider"
                           >
                             Reset to Default
                           </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Palette */}
-                    <div className="space-y-4">
-                      <label className="text-xs font-bold text-stone-500 uppercase tracking-wider flex items-center gap-2">
-                        <Palette size={14} /> Color Palette
-                      </label>
-                      <div className="grid grid-cols-3 gap-4">
-                        <div className="space-y-1">
-                          <span className="text-[10px] text-stone-400 font-bold uppercase">Primary</span>
-                          <input 
-                            type="color" 
-                            className="w-full h-10 rounded-lg cursor-pointer border-none"
-                            value={settings.themeColors.primary}
-                            onChange={e => setSettings({ ...settings, themeColors: { ...settings.themeColors, primary: e.target.value } })}
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <span className="text-[10px] text-stone-400 font-bold uppercase">Text</span>
-                          <input 
-                            type="color" 
-                            className="w-full h-10 rounded-lg cursor-pointer border-none"
-                            value={settings.themeColors.text}
-                            onChange={e => setSettings({ ...settings, themeColors: { ...settings.themeColors, text: e.target.value } })}
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <span className="text-[10px] text-stone-400 font-bold uppercase">Secondary</span>
-                          <input 
-                            type="color" 
-                            className="w-full h-10 rounded-lg cursor-pointer border-none"
-                            value={settings.themeColors.secondaryText}
-                            onChange={e => setSettings({ ...settings, themeColors: { ...settings.themeColors, secondaryText: e.target.value } })}
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <span className="text-[10px] text-stone-400 font-bold uppercase">Icons</span>
-                          <input 
-                            type="color" 
-                            className="w-full h-10 rounded-lg cursor-pointer border-none"
-                            value={settings.themeColors.icon}
-                            onChange={e => setSettings({ ...settings, themeColors: { ...settings.themeColors, icon: e.target.value } })}
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <span className="text-[10px] text-stone-400 font-bold uppercase">Background</span>
-                          <input 
-                            type="color" 
-                            className="w-full h-10 rounded-lg cursor-pointer border-none"
-                            value={settings.themeColors.background}
-                            onChange={e => setSettings({ ...settings, themeColors: { ...settings.themeColors, background: e.target.value } })}
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <span className="text-[10px] text-stone-400 font-bold uppercase">Menu Item</span>
-                          <input 
-                            type="color" 
-                            className="w-full h-10 rounded-lg cursor-pointer border-none"
-                            value={settings.themeColors.menuItem}
-                            onChange={e => setSettings({ ...settings, themeColors: { ...settings.themeColors, menuItem: e.target.value } })}
-                          />
                         </div>
                       </div>
                     </div>
@@ -550,14 +701,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
           {/* Integration Section */}
           {activeSection === 'integration' && (
             <div className="space-y-8 animate-in fade-in slide-in-from-right-4">
-              <div className="bg-white p-8 rounded-2xl border border-stone-200 shadow-sm space-y-8">
-                <div className="flex items-center gap-4">
-                  <div className="w-12 h-12 bg-blue-50 rounded-2xl flex items-center justify-center text-blue-600">
+              
+              {/* OAuth2 Section */}
+              <div className="bg-white p-8 rounded-2xl border border-stone-200 shadow-sm space-y-6">
+                <div className="flex items-start gap-4">
+                  <div className="w-12 h-12 bg-blue-50 rounded-2xl flex items-center justify-center text-blue-600 shrink-0">
                     <ShieldCheck size={24} />
                   </div>
-                  <div>
-                    <h3 className="text-lg font-bold text-stone-900">Google OAuth2</h3>
-                    <p className="text-sm text-stone-500">Securely connect to Google Sheets and authorize users.</p>
+                  <div className="space-y-1">
+                    <h3 className="text-lg font-bold text-stone-900">Google OAuth2 (Recommended)</h3>
+                    <p className="text-sm text-stone-500">Securely connect to Google Sheets and authorize users. Required for private sheets.</p>
                   </div>
                 </div>
 
@@ -569,6 +722,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
                       className="w-full px-4 py-3 bg-stone-50 border border-stone-200 rounded-xl text-stone-900 focus:ring-2 focus:ring-blue-500 transition-all font-mono text-xs"
                       value={settings.googleOauthClientId || ''}
                       onChange={e => setSettings({ ...settings, googleOauthClientId: e.target.value })}
+                      placeholder="apps.googleusercontent.com"
                     />
                   </div>
                   <div className="space-y-2">
@@ -578,74 +732,133 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
                       className="w-full px-4 py-3 bg-stone-50 border border-stone-200 rounded-xl text-stone-900 focus:ring-2 focus:ring-blue-500 transition-all font-mono text-xs"
                       value={settings.googleOauthClientSecret || ''}
                       onChange={e => setSettings({ ...settings, googleOauthClientSecret: e.target.value })}
+                      placeholder="••••••••••••••••••••"
                     />
                   </div>
                 </div>
 
+                <div className="bg-blue-50 p-4 rounded-xl border border-blue-100 text-sm space-y-3">
+                  <h5 className="font-bold text-blue-900 flex items-center gap-2">
+                    <AlertCircle size={16} />
+                    Setup Instructions
+                  </h5>
+                  <ol className="list-decimal list-inside space-y-1 text-blue-800 opacity-90">
+                    <li>Go to <a href="https://console.cloud.google.com/apis/credentials" target="_blank" className="underline font-bold hover:text-blue-950">Google Cloud Console</a>.</li>
+                    <li>Create a new project (or select existing).</li>
+                    <li>Enable <strong>Google Sheets API</strong> and <strong>Google Drive API</strong>.</li>
+                    <li>Go to <strong>Credentials</strong> → <strong>Create Credentials</strong> → <strong>OAuth client ID</strong>.</li>
+                    <li>Select <strong>Web application</strong>.</li>
+                    <li>Add the <strong>Authorized Redirect URI</strong> below.</li>
+                    <li>Copy the <strong>Client ID</strong> and <strong>Client Secret</strong> into the fields above.</li>
+                  </ol>
+                  <div className="mt-2">
+                    <p className="font-bold text-blue-900 text-xs uppercase tracking-wider mb-1">Authorized Redirect URI</p>
+                    <code className="block p-3 bg-white rounded border border-blue-200 font-mono text-xs break-all text-blue-900 select-all">
+                      {window.location.origin}/api/auth/google/callback
+                    </code>
+                  </div>
+                </div>
+
+                <div className="pt-4 border-t border-stone-100 flex flex-col md:flex-row items-center justify-between gap-4">
+                  {settings.googleAuthConnected ? (
+                    <div className="flex items-center gap-4 w-full md:w-auto">
+                      <div className="flex items-center gap-2 px-4 py-2 bg-emerald-50 text-emerald-700 rounded-lg border border-emerald-100 w-full md:w-auto">
+                        <Check size={16} />
+                        <span className="text-sm font-bold">
+                          {settings.googleAuthEmail ? `Connected as ${settings.googleAuthEmail}` : 'Connected'}
+                        </span>
+                      </div>
+                      <button
+                        onClick={handleConnectGoogle}
+                        className="px-4 py-2 text-stone-500 hover:text-stone-900 text-sm font-medium underline"
+                      >
+                        Reconnect
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={handleConnectGoogle}
+                      disabled={!settings.googleOauthClientId || !settings.googleOauthClientSecret}
+                      className="w-full md:w-auto px-6 py-3 bg-stone-900 text-white rounded-xl font-bold hover:bg-stone-800 transition-all flex items-center justify-center gap-2 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <img src="https://www.google.com/favicon.ico" className="w-4 h-4" alt="Google" />
+                      Connect Google Account
+                    </button>
+                  )}
+
+                  <button
+                    onClick={() => testIntegration('oauth')}
+                    disabled={oauthTestStatus.status === 'loading'}
+                    className="w-full md:w-auto px-6 py-3 bg-white border border-stone-200 text-stone-700 rounded-xl font-bold hover:bg-stone-50 transition-all flex items-center justify-center gap-2"
+                  >
+                    {oauthTestStatus.status === 'loading' ? <Loader2 size={16} className="animate-spin" /> : <ShieldCheck size={16} />}
+                    Test OAuth
+                  </button>
+                </div>
+                
+                {/* OAuth Test Result */}
+                {oauthTestStatus.status !== 'idle' && (
+                  <div className={`p-4 rounded-xl text-sm flex items-start gap-3 ${oauthTestStatus.status === 'success' ? 'bg-emerald-50 text-emerald-900 border border-emerald-100' : 'bg-red-50 text-red-900 border border-red-100'}`}>
+                    {oauthTestStatus.status === 'success' ? <CheckCircle2 size={18} className="mt-0.5 text-emerald-600" /> : <XCircle size={18} className="mt-0.5 text-red-600" />}
+                    <div>
+                      <p className="font-bold">{oauthTestStatus.status === 'success' ? 'OAuth Valid' : 'OAuth Error'}</p>
+                      <p className="opacity-80">{oauthTestStatus.message}</p>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* API Key Section */}
+              <div className="bg-white p-8 rounded-2xl border border-stone-200 shadow-sm space-y-6">
+                <div className="flex items-start gap-4">
+                  <div className="w-12 h-12 bg-orange-50 rounded-2xl flex items-center justify-center text-orange-600 shrink-0">
+                    <Key size={24} />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="text-lg font-bold text-stone-900">Google API Key (Legacy)</h3>
+                    <p className="text-sm text-stone-500">Alternative method for public sheets only. Less secure than OAuth2.</p>
+                  </div>
+                </div>
+
                 <div className="space-y-2">
-                  <label className="text-xs font-bold text-stone-500 uppercase tracking-wider">Google API Key (Legacy)</label>
+                  <label className="text-xs font-bold text-stone-500 uppercase tracking-wider">API Key</label>
                   <input
                     type="password"
-                    className="w-full px-4 py-3 bg-stone-50 border border-stone-200 rounded-xl text-stone-900 focus:ring-2 focus:ring-stone-900 transition-all font-mono text-sm"
+                    className="w-full px-4 py-3 bg-stone-50 border border-stone-200 rounded-xl text-stone-900 focus:ring-2 focus:ring-orange-500 transition-all font-mono text-sm"
                     value={settings.googleApiKey || ''}
                     onChange={e => setSettings({ ...settings, googleApiKey: e.target.value })}
+                    placeholder="AIzaSy..."
                   />
                 </div>
 
-                <div className="mt-8 p-6 bg-blue-50 rounded-2xl border border-blue-100 space-y-4">
-                  <h4 className="font-bold text-blue-900 flex items-center gap-2">
-                    <AlertCircle size={18} />
-                    Setup Instructions
-                  </h4>
-                  <div className="space-y-4 text-sm text-blue-800">
-                    <div>
-                      <p className="font-bold mb-1">1. Google Cloud Console</p>
-                      <p className="opacity-80">Go to <a href="https://console.cloud.google.com/" target="_blank" className="underline font-bold">Google Cloud Console</a> and create a new project.</p>
-                    </div>
-                    <div>
-                      <p className="font-bold mb-1">2. Enable APIs</p>
-                      <p className="opacity-80">Enable the <span className="font-bold">Google Sheets API</span> and <span className="font-bold">Google Drive API</span> for your project.</p>
-                    </div>
-                    <div>
-                      <p className="font-bold mb-1">3. Create Credentials</p>
-                      <ul className="list-disc list-inside opacity-80 space-y-1">
-                        <li>For <span className="font-bold">API Key</span>: Go to Credentials &gt; Create Credentials &gt; API Key.</li>
-                        <li>For <span className="font-bold">OAuth2</span>: Go to Credentials &gt; Create Credentials &gt; OAuth client ID. Select "Web application".</li>
-                      </ul>
-                    </div>
-                    <div>
-                      <p className="font-bold mb-1">4. Authorized Redirect URIs</p>
-                      <p className="opacity-80 mb-2">Add the following URL to your OAuth2 client configuration:</p>
-                      <code className="block p-2 bg-white/50 rounded border border-blue-200 font-mono text-xs break-all">
-                        {window.location.origin}/api/auth/google/callback
-                      </code>
-                    </div>
-                  </div>
+                <div className="bg-orange-50 p-4 rounded-xl border border-orange-100 text-sm space-y-2">
+                  <p className="font-bold text-orange-900">Setup Instructions</p>
+                  <p className="text-orange-800 opacity-80">
+                    1. Go to <a href="https://console.cloud.google.com/apis/credentials" target="_blank" className="underline font-bold">Google Cloud Console</a>.<br/>
+                    2. Create an API Key.<br/>
+                    3. Enable "Google Sheets API" for your project.<br/>
+                    4. Paste the key above.
+                  </p>
                 </div>
-              </div>
 
-              <div className="bg-stone-900 p-8 rounded-2xl shadow-xl space-y-6">
-                <div className="flex items-center justify-between">
-                  <div className="text-white">
-                    <h3 className="text-lg font-bold">Integration Testing</h3>
-                    <p className="text-sm text-stone-400">Verify all configured integration options.</p>
-                  </div>
-                  <button
-                    onClick={testIntegration}
-                    disabled={testStatus.status === 'loading'}
-                    className="px-8 py-3 bg-white text-stone-900 rounded-2xl font-bold hover:bg-stone-100 transition-all disabled:opacity-50 flex items-center gap-2"
+                <div className="pt-4 border-t border-stone-100 flex justify-end">
+                   <button
+                    onClick={() => testIntegration('apikey')}
+                    disabled={apiKeyTestStatus.status === 'loading'}
+                    className="w-full md:w-auto px-6 py-3 bg-white border border-stone-200 text-stone-700 rounded-xl font-bold hover:bg-stone-50 transition-all flex items-center justify-center gap-2"
                   >
-                    {testStatus.status === 'loading' ? <Loader2 size={20} className="animate-spin" /> : <Database size={20} />}
-                    Run Full Test
+                    {apiKeyTestStatus.status === 'loading' ? <Loader2 size={16} className="animate-spin" /> : <Key size={16} />}
+                    Test API Key
                   </button>
                 </div>
 
-                {testStatus.status !== 'idle' && (
-                  <div className={`p-6 rounded-2xl text-sm flex items-start gap-4 ${testStatus.status === 'success' ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-red-500/10 text-red-400 border border-red-500/20'}`}>
-                    {testStatus.status === 'success' ? <CheckCircle2 size={24} className="mt-0.5" /> : <XCircle size={24} className="mt-0.5" />}
+                {/* API Key Test Result */}
+                {apiKeyTestStatus.status !== 'idle' && (
+                  <div className={`p-4 rounded-xl text-sm flex items-start gap-3 ${apiKeyTestStatus.status === 'success' ? 'bg-emerald-50 text-emerald-900 border border-emerald-100' : 'bg-red-50 text-red-900 border border-red-100'}`}>
+                    {apiKeyTestStatus.status === 'success' ? <CheckCircle2 size={18} className="mt-0.5 text-emerald-600" /> : <XCircle size={18} className="mt-0.5 text-red-600" />}
                     <div>
-                      <p className="text-lg font-bold">{testStatus.status === 'success' ? 'All Systems Operational' : 'Integration Issues Detected'}</p>
-                      <p className="opacity-80">{testStatus.message}</p>
+                      <p className="font-bold">{apiKeyTestStatus.status === 'success' ? 'API Key Valid' : 'API Key Error'}</p>
+                      <p className="opacity-80">{apiKeyTestStatus.message}</p>
                     </div>
                   </div>
                 )}
@@ -668,52 +881,57 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
           {activeSection === 'private' && (
             <div className="space-y-8 animate-in fade-in slide-in-from-right-4">
               
-              {/* Admin Password Change - Only if logged in with password */}
-              {loginMethod === 'password' && (
-                <div className="bg-white p-8 rounded-2xl border border-stone-200 shadow-sm space-y-6">
-                  <div className="flex items-center gap-4">
-                    <div className="w-12 h-12 bg-stone-100 rounded-2xl flex items-center justify-center text-stone-600">
-                      <Lock size={24} />
-                    </div>
+              {/* Login Methods */}
+              <div className="bg-white p-6 rounded-2xl border border-stone-200 shadow-sm space-y-6">
+                <div className="flex items-start gap-4">
+                  <div className="w-12 h-12 bg-blue-50 rounded-2xl flex items-center justify-center text-blue-600 shrink-0">
+                    <ShieldCheck size={24} />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="text-lg font-bold text-stone-900">Login Methods</h3>
+                    <p className="text-sm text-stone-500">Configure how users can access the system.</p>
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between p-4 bg-stone-50 rounded-xl">
                     <div>
-                      <h3 className="text-lg font-bold text-stone-900">Admin Password</h3>
-                      <p className="text-sm text-stone-500">Update the master password for system access.</p>
+                      <h4 className="font-bold text-stone-900">Google Authentication</h4>
+                      <p className="text-xs text-stone-500">Allow users to login with Google.</p>
                     </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div className="space-y-2">
-                      <label className="text-xs font-bold text-stone-500 uppercase tracking-wider">New Password</label>
-                      <input
-                        type="password"
-                        className="w-full px-4 py-3 bg-stone-50 border border-stone-200 rounded-xl text-stone-900 focus:ring-2 focus:ring-stone-900 transition-all"
-                        value={newPassword}
-                        onChange={e => setNewPassword(e.target.value)}
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <label className="text-xs font-bold text-stone-500 uppercase tracking-wider">Confirm Password</label>
-                      <input
-                        type="password"
-                        className="w-full px-4 py-3 bg-stone-50 border border-stone-200 rounded-xl text-stone-900 focus:ring-2 focus:ring-stone-900 transition-all"
-                        value={confirmPassword}
-                        onChange={e => setConfirmPassword(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex justify-end">
                     <button
-                      onClick={handleSavePassword}
-                      disabled={saving || !newPassword || newPassword !== confirmPassword}
-                      className={`flex items-center gap-2 px-8 py-3 rounded-2xl font-bold transition-all shadow-lg ${saveSuccess ? 'bg-emerald-600 text-white' : 'bg-stone-900 text-white hover:bg-stone-800 disabled:opacity-50'}`}
+                      onClick={() => setSettings({ ...settings, googleAuthEnabled: !settings.googleAuthEnabled })}
+                      className={`w-12 h-6 rounded-full transition-colors relative ${settings.googleAuthEnabled ? 'bg-blue-500' : 'bg-stone-300'}`}
                     >
-                      {saving ? <Loader2 size={20} className="animate-spin" /> : saveSuccess ? <Check size={20} /> : <Save size={20} />}
-                      <span>Update Password</span>
+                      <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${settings.googleAuthEnabled ? 'left-7' : 'left-1'}`} />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between p-4 bg-stone-50 rounded-xl">
+                    <div>
+                      <h4 className="font-bold text-stone-900">Local Login</h4>
+                      <p className="text-xs text-stone-500">Allow users to login with email and password.</p>
+                    </div>
+                    <button
+                      onClick={() => setSettings({ ...settings, localLoginEnabled: !settings.localLoginEnabled })}
+                      className={`w-12 h-6 rounded-full transition-colors relative ${settings.localLoginEnabled ? 'bg-stone-900' : 'bg-stone-300'}`}
+                    >
+                      <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${settings.localLoginEnabled ? 'left-7' : 'left-1'}`} />
+                    </button>
+                  </div>
+
+                  <div className="flex justify-end pt-2">
+                    <button
+                      onClick={handleSaveSettings}
+                      disabled={saving}
+                      className={`flex items-center gap-2 px-6 py-2 rounded-xl font-bold transition-all shadow-md ${saveSuccess ? 'bg-emerald-600 text-white' : 'bg-stone-900 text-white hover:bg-stone-800 disabled:opacity-50'}`}
+                    >
+                      {saving ? <Loader2 size={16} className="animate-spin" /> : saveSuccess ? <Check size={16} /> : <Save size={16} />}
+                      <span>Save Changes</span>
                     </button>
                   </div>
                 </div>
-              )}
+              </div>
 
               {/* Users Block */}
               <div className="bg-white rounded-2xl border border-stone-200 shadow-sm overflow-hidden">
@@ -758,6 +976,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
                                 {user.isAdmin ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
                                 Admin
                               </div>
+                              <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider ${user.isEditor ? 'bg-amber-100 text-amber-700' : 'bg-stone-100 text-stone-400'}`}>
+                                {user.isEditor ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
+                                Editor
+                              </div>
                               <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider ${user.isUser ? 'bg-blue-100 text-blue-700' : 'bg-stone-100 text-stone-400'}`}>
                                 {user.isUser ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
                                 User
@@ -799,7 +1021,101 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
               </div>
             </div>
           )}
-          {/* Backup Section */}
+          {/* Log Section */}
+          {activeSection === 'log' && (
+            <div className="space-y-6 animate-in fade-in slide-in-from-right-4">
+              <div className="bg-white rounded-2xl border border-stone-200 shadow-sm overflow-hidden">
+                <div className="p-8 border-b border-stone-100 flex items-center justify-between">
+                  <div className="flex items-center gap-4">
+                    <div className="w-12 h-12 bg-stone-50 rounded-2xl flex items-center justify-center text-stone-600">
+                      <Database size={24} />
+                    </div>
+                    <div>
+                      <h3 className="text-lg font-bold text-stone-900">System Logs</h3>
+                      <p className="text-sm text-stone-500">Track all user actions and system events for the last month.</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <select 
+                      value={logLimit} 
+                      onChange={e => {
+                        setLogLimit(Number(e.target.value));
+                        setLogPage(1);
+                      }}
+                      className="px-3 py-2 bg-stone-50 border border-stone-200 rounded-xl text-xs font-bold"
+                    >
+                      <option value={50}>50 per page</option>
+                      <option value={100}>100 per page</option>
+                      <option value={200}>200 per page</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left">
+                    <thead className="bg-stone-50 text-[10px] font-bold text-stone-400 uppercase tracking-widest">
+                      <tr>
+                        <th className="px-8 py-4">Timestamp</th>
+                        <th className="px-8 py-4">User</th>
+                        <th className="px-8 py-4">Action</th>
+                        <th className="px-8 py-4">Details</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-100">
+                      {logs.map(log => (
+                        <tr key={log.id} className="hover:bg-stone-50 transition-colors">
+                          <td className="px-8 py-4 text-xs text-stone-500 whitespace-nowrap">
+                            {new Date(log.timestamp).toLocaleString()}
+                          </td>
+                          <td className="px-8 py-4 text-xs font-bold text-stone-900">
+                            {log.user_email || 'System'}
+                          </td>
+                          <td className="px-8 py-4">
+                            <span className="px-2 py-1 bg-stone-100 text-stone-600 rounded text-[10px] font-bold uppercase tracking-wider">
+                              {log.action}
+                            </span>
+                          </td>
+                          <td className="px-8 py-4 text-xs text-stone-600">
+                            {log.details}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {logs.length === 0 && (
+                    <div className="p-12 text-center text-stone-400 italic">
+                      No logs found.
+                    </div>
+                  )}
+                </div>
+
+                {logTotal > logLimit && (
+                  <div className="p-4 border-t border-stone-100 bg-stone-50 flex items-center justify-between">
+                    <span className="text-xs text-stone-500">
+                      Showing {(logPage - 1) * logLimit + 1} to {Math.min(logPage * logLimit, logTotal)} of {logTotal} entries
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button 
+                        disabled={logPage === 1}
+                        onClick={() => setLogPage(p => p - 1)}
+                        className="p-2 hover:bg-white rounded-lg text-stone-400 hover:text-stone-900 disabled:opacity-30 transition-all"
+                      >
+                        <ChevronRight size={16} className="rotate-180" />
+                      </button>
+                      <span className="text-xs font-bold text-stone-900">{logPage}</span>
+                      <button 
+                        disabled={logPage * logLimit >= logTotal}
+                        onClick={() => setLogPage(p => p + 1)}
+                        className="p-2 hover:bg-white rounded-lg text-stone-400 hover:text-stone-900 disabled:opacity-30 transition-all"
+                      >
+                        <ChevronRight size={16} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
           {activeSection === 'backup' && (
             <div className="space-y-8 animate-in fade-in slide-in-from-right-4">
               <div className="bg-white p-8 rounded-2xl border border-stone-200 shadow-sm space-y-8">
@@ -820,9 +1136,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
                       <Download size={20} className="text-stone-400" />
                       <h4 className="font-bold">Export Backup</h4>
                     </div>
-                    <p className="text-xs text-stone-500 leading-relaxed">
-                      Download a JSON file containing all floors, map elements, object configurations, system settings, and user accounts.
-                    </p>
+                    <div className="space-y-2">
+                      <p className="text-xs text-stone-500 font-bold uppercase tracking-wider">Select Data to Export</p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {Object.entries(backupOptions).map(([key, enabled]) => (
+                          <label key={key} className="flex items-center gap-2 p-2 bg-white rounded-lg border border-stone-200 cursor-pointer hover:bg-stone-50">
+                            <input 
+                              type="checkbox" 
+                              checked={enabled} 
+                              onChange={() => setBackupOptions(prev => ({ ...prev, [key as keyof typeof backupOptions]: !prev[key as keyof typeof backupOptions] }))}
+                              className="w-4 h-4 rounded border-stone-300 text-stone-900 focus:ring-stone-900"
+                            />
+                            <span className="text-[10px] font-bold text-stone-600 capitalize">{key.replace(/([A-Z])/g, ' $1')}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
                     <button
                       onClick={handleExport}
                       className="w-full py-3 bg-stone-900 text-white rounded-xl font-bold hover:bg-stone-800 transition-all flex items-center justify-center gap-2"
@@ -838,9 +1167,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
                       <Upload size={20} className="text-stone-400" />
                       <h4 className="font-bold">Restore System</h4>
                     </div>
-                    <p className="text-xs text-stone-500 leading-relaxed">
-                      Upload a previously exported backup file to restore the entire system state. <span className="text-red-500 font-bold">Warning: This will overwrite all current data.</span>
-                    </p>
+                    <div className="space-y-2">
+                      <p className="text-xs text-stone-500 font-bold uppercase tracking-wider">Select Data to Restore</p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {Object.entries(backupOptions).map(([key, enabled]) => (
+                          <label key={key} className="flex items-center gap-2 p-2 bg-white rounded-lg border border-stone-200 cursor-pointer hover:bg-stone-50">
+                            <input 
+                              type="checkbox" 
+                              checked={enabled} 
+                              onChange={() => setBackupOptions(prev => ({ ...prev, [key as keyof typeof backupOptions]: !prev[key as keyof typeof backupOptions] }))}
+                              className="w-4 h-4 rounded border-stone-300 text-stone-900 focus:ring-stone-900"
+                            />
+                            <span className="text-[10px] font-bold text-stone-600 capitalize">{key.replace(/([A-Z])/g, ' $1')}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
                     <label className="block">
                       <div className="w-full py-3 bg-white border-2 border-dashed border-stone-200 text-stone-600 rounded-xl font-bold hover:border-stone-900 hover:text-stone-900 transition-all flex items-center justify-center gap-2 cursor-pointer">
                         {saving ? <Loader2 size={18} className="animate-spin" /> : <Upload size={18} />}
@@ -979,8 +1321,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
                   const formData = new FormData(e.currentTarget);
                   const email = formData.get('email') as string;
                   const isAdmin = formData.get('isAdmin') === 'on';
+                  const isEditor = formData.get('isEditor') === 'on';
                   const isUser = formData.get('isUser') === 'on';
-                  handleUserAction({ email, isAdmin, isUser });
+                  const password = formData.get('password') as string;
+                  handleUserAction({ email, isAdmin, isEditor, isUser, password });
                 }}
                 className="p-6 space-y-6"
               >
@@ -993,6 +1337,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
                     className="w-full px-4 py-3 bg-stone-50 border border-stone-200 rounded-xl text-stone-900 focus:ring-2 focus:ring-stone-900 transition-all"
                     defaultValue={showUserModal !== 'new' ? showUserModal.email : ''}
                     placeholder="user@example.com"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-xs font-bold text-stone-500 uppercase tracking-wider">Password (Optional)</label>
+                  <input
+                    name="password"
+                    type="password"
+                    className="w-full px-4 py-3 bg-stone-50 border border-stone-200 rounded-xl text-stone-900 focus:ring-2 focus:ring-stone-900 transition-all"
+                    placeholder="Leave empty to keep unchanged"
                   />
                 </div>
                 <div className="space-y-4">
@@ -1013,13 +1366,33 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
                     <label className="flex items-center gap-3 p-4 bg-stone-50 rounded-2xl border border-stone-100 cursor-pointer hover:bg-stone-100 transition-colors">
                       <input 
                         type="checkbox" 
+                        name="isEditor" 
+                        className="w-5 h-5 rounded border-stone-300 text-stone-900 focus:ring-stone-900"
+                        defaultChecked={showUserModal !== 'new' ? showUserModal.isEditor : false}
+                        onChange={e => {
+                          if (e.target.checked) {
+                            const userCheckbox = document.querySelector('input[name="isUser"]') as HTMLInputElement;
+                            if (userCheckbox) userCheckbox.checked = true;
+                          }
+                        }}
+                      />
+                      <div>
+                        <p className="text-sm font-bold text-stone-900">Editor Access</p>
+                        <p className="text-[10px] text-stone-500">Can manage maps and floors, but no object creation or settings.</p>
+                      </div>
+                    </label>
+                    <label className="flex items-center gap-3 p-4 bg-stone-50 rounded-2xl border border-stone-100 cursor-pointer hover:bg-stone-100 transition-colors">
+                      <input 
+                        type="checkbox" 
                         name="isAdmin" 
                         className="w-5 h-5 rounded border-stone-300 text-stone-900 focus:ring-stone-900"
                         defaultChecked={showUserModal !== 'new' ? showUserModal.isAdmin : false}
                         onChange={e => {
                           if (e.target.checked) {
                             const userCheckbox = document.querySelector('input[name="isUser"]') as HTMLInputElement;
+                            const editorCheckbox = document.querySelector('input[name="isEditor"]') as HTMLInputElement;
                             if (userCheckbox) userCheckbox.checked = true;
+                            if (editorCheckbox) editorCheckbox.checked = true;
                           }
                         }}
                       />
@@ -1058,6 +1431,41 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ adminPassword, login
               <div className="flex gap-3">
                 <button onClick={() => setShowDeleteConfirm(null)} className="flex-1 px-6 py-3 border border-stone-200 text-stone-600 rounded-xl font-bold hover:bg-stone-50 transition-all">Cancel</button>
                 <button onClick={() => handleDeleteUser(showDeleteConfirm)} className="flex-1 px-6 py-3 bg-red-600 text-white rounded-xl font-bold hover:bg-red-700 transition-all shadow-lg">Remove</button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+      {/* Internal Navigation Confirmation */}
+      <AnimatePresence>
+        {showInternalConfirm && (
+          <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden p-6 text-center"
+            >
+              <div className="w-12 h-12 bg-amber-100 text-amber-600 rounded-full flex items-center justify-center mx-auto mb-4">
+                <AlertCircle size={24} />
+              </div>
+              <h3 className="text-lg font-bold text-stone-900 mb-2">Unsaved Settings</h3>
+              <p className="text-stone-500 text-sm mb-6">
+                You have unsaved settings in this section. Are you sure you want to switch sections? Your changes will be lost.
+              </p>
+              <div className="flex flex-col gap-2">
+                <button 
+                  onClick={() => setShowInternalConfirm(false)} 
+                  className="w-full px-4 py-2 bg-stone-900 text-white rounded-lg font-bold hover:bg-stone-800 transition-colors"
+                >
+                  Stay to save
+                </button>
+                <button 
+                  onClick={confirmSectionChange} 
+                  className="w-full px-4 py-2 border border-stone-200 text-red-600 rounded-lg font-bold hover:bg-red-50 transition-colors"
+                >
+                  Discard changes
+                </button>
               </div>
             </motion.div>
           </div>

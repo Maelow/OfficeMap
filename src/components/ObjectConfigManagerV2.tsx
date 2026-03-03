@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { ObjectConfig, Mapping, MappingField } from '../types';
-import { Plus, Trash2, Database, Edit2, CheckCircle2, XCircle, Loader2, X, Check, ChevronDown, FileJson, Table, AlertCircle } from 'lucide-react';
+import { Plus, Trash2, Database, Edit2, CheckCircle2, XCircle, Loader2, X, Check, ChevronDown, FileJson, Table, AlertCircle, Palette } from 'lucide-react';
 import axios from 'axios';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -14,8 +15,6 @@ interface ObjectConfigManagerProps {
 export const ObjectConfigManager: React.FC<ObjectConfigManagerProps> = ({ configs, onAdd, onUpdate, onDelete }) => {
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [editingConfig, setEditingConfig] = useState<ObjectConfig | null>(null);
-  const [isAddingNew, setIsAddingNew] = useState(false);
-  const [newType, setNewType] = useState<'sheet' | 'json'>('sheet');
   
   // Main Modal State
   const [mainModalOpen, setMainModalOpen] = useState(false);
@@ -35,9 +34,9 @@ export const ObjectConfigManager: React.FC<ObjectConfigManagerProps> = ({ config
   const [mappingIndex, setMappingIndex] = useState<number | null>(null);
 
   // Field Modal State
-  const [fieldModalOpen, setFieldModalOpen] = useState(false);
-  const [currentField, setCurrentField] = useState<MappingField | null>(null);
-  const [fieldIndex, setFieldIndex] = useState<number | null>(null);
+  const [isDynamicFieldConfigOpen, setIsDynamicFieldConfigOpen] = useState(false);
+  const [activeDynamicField, setActiveDynamicField] = useState<MappingField | null>(null);
+  const [activeDynamicFieldIndex, setActiveDynamicFieldIndex] = useState<number | null>(null);
 
   const [testStatus, setTestStatus] = useState<{ status: 'idle' | 'loading' | 'success' | 'error', message?: string }>({ status: 'idle' });
 
@@ -119,31 +118,34 @@ export const ObjectConfigManager: React.FC<ObjectConfigManagerProps> = ({ config
   };
 
   // Field Handlers
-  const handleOpenFieldModal = (field?: MappingField, index?: number) => {
+  const openDynamicFieldEditor = (field?: MappingField, index?: number) => {
     if (field) {
-      setCurrentField(JSON.parse(JSON.stringify(field)));
-      setFieldIndex(index!);
+      const clonedField = JSON.parse(JSON.stringify(field));
+      if (!clonedField.dynamicData) clonedField.dynamicData = [];
+      setActiveDynamicField(clonedField);
+      setActiveDynamicFieldIndex(index!);
     } else {
-      setCurrentField({
+      setActiveDynamicField({
         id: Math.random().toString(36).substr(2, 9),
         name: '',
-        source: ''
+        source: '',
+        dynamicData: []
       });
-      setFieldIndex(null);
+      setActiveDynamicFieldIndex(null);
     }
-    setFieldModalOpen(true);
+    setIsDynamicFieldConfigOpen(true);
   };
 
-  const handleSaveField = () => {
-    if (!currentField || !currentMapping) return;
+  const saveDynamicFieldConfig = () => {
+    if (!activeDynamicField || !currentMapping) return;
     const newFields = [...currentMapping.fields];
-    if (fieldIndex !== null) {
-      newFields[fieldIndex] = currentField;
+    if (activeDynamicFieldIndex !== null) {
+      newFields[activeDynamicFieldIndex] = activeDynamicField;
     } else {
-      newFields.push(currentField);
+      newFields.push(activeDynamicField);
     }
     setCurrentMapping({ ...currentMapping, fields: newFields });
-    setFieldModalOpen(false);
+    setIsDynamicFieldConfigOpen(false);
   };
 
   const testConnection = async (mapping: Mapping) => {
@@ -180,8 +182,8 @@ export const ObjectConfigManager: React.FC<ObjectConfigManagerProps> = ({ config
   };
 
   return (
-    <div className="p-6 bg-white rounded-xl border border-stone-200 shadow-sm">
-      <div className="flex items-center justify-between mb-6">
+    <div className="space-y-4 md:p-6 md:bg-white md:rounded-xl md:border md:border-stone-200 md:shadow-sm">
+      <div className="flex items-center justify-between mb-2 md:mb-6">
         <div className="flex items-center gap-2">
           <Database className="text-stone-400" size={20} />
           <h2 className="text-lg font-semibold text-stone-900">Object</h2>
@@ -266,8 +268,9 @@ export const ObjectConfigManager: React.FC<ObjectConfigManagerProps> = ({ config
       </div>
 
       {/* Main Modal */}
-      <AnimatePresence>
-        {mainModalOpen && (
+      {createPortal(
+        <AnimatePresence>
+          {mainModalOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
@@ -374,11 +377,14 @@ export const ObjectConfigManager: React.FC<ObjectConfigManagerProps> = ({ config
             </motion.div>
           </div>
         )}
-      </AnimatePresence>
+        </AnimatePresence>,
+        document.body
+      )}
 
       {/* Mapping Modal */}
-      <AnimatePresence>
-        {mappingModalOpen && currentMapping && (
+      {createPortal(
+        <AnimatePresence>
+          {mappingModalOpen && currentMapping && (
           <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
@@ -387,7 +393,7 @@ export const ObjectConfigManager: React.FC<ObjectConfigManagerProps> = ({ config
               className="bg-white rounded-2xl shadow-2xl w-full max-w-xl overflow-hidden flex flex-col max-h-[85vh]"
             >
               <div className="p-4 border-b border-stone-100 flex items-center justify-between bg-stone-50">
-                <h3 className="font-bold text-stone-900 text-sm">
+                <h3 className="font-bold text-stone-900 text-sm tracking-tighter uppercase">
                   {mappingIndex !== null ? 'Edit' : 'Add'} Data ID
                 </h3>
                 <button onClick={() => setMappingModalOpen(false)} className="p-2 hover:bg-stone-200 rounded-full transition-colors">
@@ -466,7 +472,7 @@ export const ObjectConfigManager: React.FC<ObjectConfigManagerProps> = ({ config
                   <div className="flex items-center justify-between">
                     <h4 className="text-[10px] font-bold text-stone-400 uppercase tracking-widest">Data Fields</h4>
                     <button
-                      onClick={() => handleOpenFieldModal()}
+                      onClick={() => openDynamicFieldEditor()}
                       className="flex items-center gap-1 px-2 py-1 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded text-[10px] font-bold transition-colors"
                     >
                       <Plus size={12} />
@@ -479,11 +485,16 @@ export const ObjectConfigManager: React.FC<ObjectConfigManagerProps> = ({ config
                       <div key={f.id} className="flex items-center justify-between p-2 bg-stone-50 rounded border border-stone-100 group">
                         <div className="flex items-center gap-2">
                           <span className="text-[10px] font-bold text-stone-400">#{i+1}</span>
-                          <span className="text-xs font-medium text-stone-700">{f.name}</span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-medium text-stone-700">{f.name}</span>
+                            {f.dynamicData && f.dynamicData.length > 0 && (
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" title="Dynamic Data Configured" />
+                            )}
+                          </div>
                           <span className="text-[10px] text-stone-400">→ {f.source}</span>
                         </div>
                         <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <button onClick={() => handleOpenFieldModal(f, i)} className="p-1 hover:bg-white rounded text-stone-400 hover:text-stone-900 transition-colors">
+                          <button onClick={() => openDynamicFieldEditor(f, i)} className="p-1 hover:bg-white rounded text-stone-400 hover:text-stone-900 transition-colors">
                             <Edit2 size={12} />
                           </button>
                           <button 
@@ -512,53 +523,140 @@ export const ObjectConfigManager: React.FC<ObjectConfigManagerProps> = ({ config
             </motion.div>
           </div>
         )}
-      </AnimatePresence>
+        </AnimatePresence>,
+        document.body
+      )}
 
       {/* Field Modal */}
-      <AnimatePresence>
-        {fieldModalOpen && currentField && (
-          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+      {createPortal(
+        <AnimatePresence>
+          {isDynamicFieldConfigOpen && activeDynamicField && (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-md p-4 dynamic-config-v2">
             <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-xl shadow-2xl w-full max-w-xs overflow-hidden"
+              initial={{ opacity: 0, scale: 0.9, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.9, y: 20 }}
+              className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-stone-200"
             >
-              <div className="p-4 border-b border-stone-100 bg-stone-50">
-                <h3 className="font-bold text-stone-900 text-xs">Field Settings</h3>
-              </div>
-              <div className="p-4 space-y-4">
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-stone-500 uppercase">Field Name</label>
-                  <input
-                    className="w-full px-3 py-2 bg-stone-100 border-none rounded-lg text-sm"
-                    value={currentField.name}
-                    onChange={e => setCurrentField({ ...currentField, name: e.target.value })}
-                    placeholder="e.g. Price"
-                  />
+              <div className="p-5 border-b border-stone-100 bg-stone-900 flex items-center justify-between text-white">
+                <div className="flex flex-col">
+                  <h3 className="font-bold text-sm tracking-tight">DYNAMIC FIELD CONFIGURATION</h3>
                 </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-stone-500 uppercase">{formData.type === 'sheet' ? 'Column' : 'JSON Path'}</label>
-                  <input
-                    className="w-full px-3 py-2 bg-stone-100 border-none rounded-lg text-sm"
-                    value={currentField.source}
-                    onChange={e => setCurrentField({ ...currentField, source: e.target.value })}
-                    placeholder={formData.type === 'sheet' ? 'e.g. B' : 'e.g. data.price'}
-                  />
+                <button onClick={() => setIsDynamicFieldConfigOpen(false)} className="p-2 hover:bg-white/10 rounded-full transition-colors">
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="p-6 space-y-6">
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold text-stone-500 uppercase tracking-wider">Field Name</label>
+                    <input
+                      className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-xl text-sm focus:ring-2 focus:ring-stone-900 transition-all outline-none"
+                      value={activeDynamicField.name}
+                      onChange={e => setActiveDynamicField({ ...activeDynamicField, name: e.target.value })}
+                      placeholder="e.g. Price"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold text-stone-500 uppercase tracking-wider">{formData.type === 'sheet' ? 'Column' : 'JSON Path'}</label>
+                    <input
+                      className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-xl text-sm focus:ring-2 focus:ring-stone-900 transition-all outline-none"
+                      value={activeDynamicField.source}
+                      onChange={e => setActiveDynamicField({ ...activeDynamicField, source: e.target.value })}
+                      placeholder={formData.type === 'sheet' ? 'e.g. B' : 'e.g. data.price'}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-4 pt-6 border-t border-stone-100">
+                  <div className="flex items-center justify-between">
+                    <div className="flex flex-col">
+                      <label className="text-[11px] font-bold text-stone-900 uppercase tracking-tight">Data Coloring Rules</label>
+                      <p className="text-[9px] text-stone-500">Highlight objects based on values</p>
+                    </div>
+                    <button 
+                      onClick={() => {
+                        const dd = activeDynamicField.dynamicData || [];
+                        setActiveDynamicField({ ...activeDynamicField, dynamicData: [...dd, { value: '', color: '#10b981' }] });
+                      }}
+                      className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 text-white text-[10px] font-bold rounded-xl hover:bg-emerald-700 transition-all shadow-md shadow-emerald-100"
+                    >
+                      <Plus size={14} />
+                      Add Rule
+                    </button>
+                  </div>
+                  
+                  <div className="space-y-3 max-h-64 overflow-y-auto pr-2 custom-scrollbar">
+                    {activeDynamicField.dynamicData?.map((dd, idx) => (
+                      <div key={idx} className="flex items-center gap-3 p-4 bg-stone-50 rounded-2xl border border-stone-100 group transition-all hover:border-emerald-200 hover:bg-emerald-50/30">
+                        <div className="flex-1 space-y-1.5">
+                          <label className="text-[9px] font-bold text-stone-400 uppercase tracking-wide">If value equals...</label>
+                          <input
+                            className="w-full px-3 py-2 bg-white border border-stone-200 rounded-lg text-xs focus:ring-2 focus:ring-emerald-500 transition-all outline-none"
+                            value={dd.value}
+                            onChange={e => {
+                              const newDD = [...(activeDynamicField.dynamicData || [])];
+                              newDD[idx].value = e.target.value;
+                              setActiveDynamicField({ ...activeDynamicField, dynamicData: newDD });
+                            }}
+                            placeholder="e.g. Active"
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <label className="text-[9px] font-bold text-stone-400 uppercase tracking-wide">Color</label>
+                          <div className="flex items-center gap-2">
+                            <div className="relative w-10 h-10 rounded-xl overflow-hidden border-2 border-white shadow-sm ring-1 ring-stone-200">
+                              <input
+                                type="color"
+                                className="absolute inset-0 w-[200%] h-[200%] -translate-x-1/4 -translate-y-1/4 cursor-pointer"
+                                value={dd.color}
+                                onChange={e => {
+                                  const newDD = [...(activeDynamicField.dynamicData || [])];
+                                  newDD[idx].color = e.target.value;
+                                  setActiveDynamicField({ ...activeDynamicField, dynamicData: newDD });
+                                }}
+                              />
+                            </div>
+                            <button 
+                              onClick={() => {
+                                const newDD = activeDynamicField.dynamicData?.filter((_, i) => i !== idx);
+                                setActiveDynamicField({ ...activeDynamicField, dynamicData: newDD });
+                              }}
+                              className="p-2.5 text-stone-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                    {(!activeDynamicField.dynamicData || activeDynamicField.dynamicData.length === 0) && (
+                      <div className="text-center py-10 border-2 border-dashed border-stone-200 rounded-3xl bg-stone-50/50">
+                        <div className="w-12 h-12 bg-stone-100 rounded-full flex items-center justify-center mx-auto mb-3">
+                          <Palette className="text-stone-400" size={20} />
+                        </div>
+                        <p className="text-xs text-stone-500 font-bold">No coloring rules yet</p>
+                        <p className="text-[10px] text-stone-400 mt-1 max-w-[200px] mx-auto">Add rules to automatically color objects based on their data</p>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
-              <div className="p-3 border-t border-stone-100 bg-stone-50 flex justify-end gap-2">
-                <button onClick={() => setFieldModalOpen(false)} className="px-3 py-1.5 text-stone-500 text-[10px] font-bold hover:bg-stone-100 rounded transition-colors">Cancel</button>
-                <button onClick={handleSaveField} className="px-4 py-1.5 bg-stone-900 text-white text-[10px] font-bold rounded hover:bg-stone-800 transition-colors">Save Field</button>
+              <div className="p-5 border-t border-stone-100 bg-stone-50 flex justify-end gap-3">
+                <button onClick={() => setIsDynamicFieldConfigOpen(false)} className="px-5 py-2.5 text-stone-500 text-xs font-bold hover:bg-stone-200 rounded-xl transition-all">Cancel</button>
+                <button onClick={saveDynamicFieldConfig} className="px-8 py-2.5 bg-stone-900 text-white text-xs font-black rounded-xl hover:bg-stone-800 transition-all shadow-lg shadow-stone-200 uppercase tracking-widest">Apply Changes</button>
               </div>
             </motion.div>
           </div>
         )}
-      </AnimatePresence>
+        </AnimatePresence>,
+        document.body
+      )}
 
       {/* Close Confirmation */}
-      <AnimatePresence>
-        {showCloseConfirm && (
+      {createPortal(
+        <AnimatePresence>
+          {showCloseConfirm && (
           <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
@@ -578,7 +676,9 @@ export const ObjectConfigManager: React.FC<ObjectConfigManagerProps> = ({ config
             </motion.div>
           </div>
         )}
-      </AnimatePresence>
+        </AnimatePresence>,
+        document.body
+      )}
     </div>
   );
 };

@@ -7,6 +7,24 @@ export interface Floor {
   background_y?: number;
   background_scale?: number;
   is_published?: number; // 0 or 1
+  last_updated?: string;
+}
+
+export interface MapHistoryEntry {
+  id: number;
+  floor_id: number;
+  data: any;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface LogEntry {
+  id: number;
+  user_id?: number;
+  user_email?: string;
+  action: string;
+  details: string;
+  timestamp: string;
 }
 
 export interface MapElement {
@@ -16,10 +34,16 @@ export interface MapElement {
   data: any; // Coordinates, size, etc.
 }
 
+export interface DynamicDataValue {
+  value: string;
+  color: string;
+}
+
 export interface MappingField {
   id: string;
   name: string;
   source: string; // Column for sheet, path for json
+  dynamicData?: DynamicDataValue[];
 }
 
 export interface Mapping {
@@ -47,7 +71,9 @@ export interface UserAccount {
   email: string;
   isAdmin: boolean;
   isUser: boolean;
+  isEditor: boolean;
   lastLogin?: string;
+  password?: string;
 }
 
 export interface SystemSettings {
@@ -56,6 +82,9 @@ export interface SystemSettings {
   ipWhitelist: string[];
   ipBlacklist: string[];
   isPrivate: boolean;
+  isInitialized?: boolean;
+  googleAuthEnabled?: boolean;
+  localLoginEnabled?: boolean;
   logoUrl?: string;
   siteTitle: string;
   siteSubtitle: string;
@@ -70,10 +99,14 @@ export interface SystemSettings {
   googleApiKey?: string;
   googleOauthClientId?: string;
   googleOauthClientSecret?: string;
+  googleAuthConnected?: boolean;
+  googleAuthEmail?: string;
+  appUrl?: string;
 }
 
 export interface User {
   isAdmin: boolean;
   isUser: boolean;
+  isEditor: boolean;
   email?: string;
 }
