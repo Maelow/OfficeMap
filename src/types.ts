@@ -6,6 +6,8 @@ export interface Floor {
   background_x?: number;
   background_y?: number;
   background_scale?: number;
+  center_x?: number;
+  center_y?: number;
   is_published?: number; // 0 or 1
   last_updated?: string;
 }

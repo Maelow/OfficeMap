@@ -40,6 +40,8 @@ db.exec(`
     background_x REAL DEFAULT 0,
     background_y REAL DEFAULT 0,
     background_scale REAL DEFAULT 1,
+    center_x REAL DEFAULT 0,
+    center_y REAL DEFAULT 0,
     is_published INTEGER DEFAULT 1,
     last_updated TEXT
   );
@@ -108,6 +110,14 @@ try {
   db.prepare("ALTER TABLE floors ADD COLUMN background_x REAL DEFAULT 0").run();
   db.prepare("ALTER TABLE floors ADD COLUMN background_y REAL DEFAULT 0").run();
   db.prepare("ALTER TABLE floors ADD COLUMN background_scale REAL DEFAULT 1").run();
+}
+
+try {
+  db.prepare("SELECT center_x FROM floors LIMIT 1").get();
+} catch (e) {
+  console.log("[DB] Adding center_x and center_y columns to floors table...");
+  db.prepare("ALTER TABLE floors ADD COLUMN center_x REAL DEFAULT 0").run();
+  db.prepare("ALTER TABLE floors ADD COLUMN center_y REAL DEFAULT 0").run();
 }
 
 try {
@@ -379,8 +389,8 @@ async function startServer() {
       // Restore floors
       if (include.includes('floors') && data.floors) {
         db.prepare("DELETE FROM floors").run();
-        const insertFloor = db.prepare("INSERT INTO floors (id, name, sort_order, background_url, background_x, background_y, background_scale, is_published, last_updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
-        data.floors.forEach((f: any) => insertFloor.run(f.id, f.name, f.sort_order, f.background_url, f.background_x, f.background_y, f.background_scale, f.is_published, f.last_updated));
+        const insertFloor = db.prepare("INSERT INTO floors (id, name, sort_order, background_url, background_x, background_y, background_scale, center_x, center_y, is_published, last_updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        data.floors.forEach((f: any) => insertFloor.run(f.id, f.name, f.sort_order, f.background_url, f.background_x, f.background_y, f.background_scale, f.center_x || 0, f.center_y || 0, f.is_published, f.last_updated));
       }
 
       // Restore map elements
@@ -481,31 +491,31 @@ async function startServer() {
   });
 
   app.post("/api/floors", editorAuth, upload.single('background'), (req: any, res) => {
-    const { name, is_published } = req.body;
+    const { name, is_published, center_x, center_y } = req.body;
     const backgroundUrl = req.file ? `/uploads/${req.file.filename}` : null;
     const published = is_published === 'false' ? 0 : 1;
     const now = new Date().toISOString();
-    const result = db.prepare("INSERT INTO floors (name, sort_order, background_url, is_published, last_updated) VALUES (?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM floors), ?, ?, ?)").run(name, backgroundUrl, published, now);
+    const result = db.prepare("INSERT INTO floors (name, sort_order, background_url, center_x, center_y, is_published, last_updated) VALUES (?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM floors), ?, ?, ?, ?, ?)").run(name, backgroundUrl, center_x || 0, center_y || 0, published, now);
     logAction(req.user.id, req.user.email, "Add Floor", `Added floor: ${name}`);
     res.json({ id: result.lastInsertRowid, background_url: backgroundUrl, last_updated: now });
   });
 
   app.put("/api/floors/:id", editorAuth, upload.single('background'), (req: any, res) => {
-    const { name, background_x, background_y, background_scale, is_published } = req.body;
+    const { name, background_x, background_y, background_scale, center_x, center_y, is_published } = req.body;
     const floorId = req.params.id;
     const published = is_published === 'false' ? 0 : 1;
     const now = new Date().toISOString();
     
     if (req.file) {
       const backgroundUrl = `/uploads/${req.file.filename}`;
-      db.prepare("UPDATE floors SET name = ?, background_url = ?, background_x = ?, background_y = ?, background_scale = ?, is_published = ?, last_updated = ? WHERE id = ?").run(
-        name, backgroundUrl, background_x || 0, background_y || 0, background_scale || 1, published, now, floorId
+      db.prepare("UPDATE floors SET name = ?, background_url = ?, background_x = ?, background_y = ?, background_scale = ?, center_x = ?, center_y = ?, is_published = ?, last_updated = ? WHERE id = ?").run(
+        name, backgroundUrl, background_x || 0, background_y || 0, background_scale || 1, center_x || 0, center_y || 0, published, now, floorId
       );
       logAction(req.user.id, req.user.email, "Update Floor", `Updated floor ${floorId}: ${name} (with background)`);
       res.json({ success: true, background_url: backgroundUrl, last_updated: now });
     } else {
-      db.prepare("UPDATE floors SET name = ?, background_x = ?, background_y = ?, background_scale = ?, is_published = ?, last_updated = ? WHERE id = ?").run(
-        name, background_x || 0, background_y || 0, background_scale || 1, published, now, floorId
+      db.prepare("UPDATE floors SET name = ?, background_x = ?, background_y = ?, background_scale = ?, center_x = ?, center_y = ?, is_published = ?, last_updated = ? WHERE id = ?").run(
+        name, background_x || 0, background_y || 0, background_scale || 1, center_x || 0, center_y || 0, published, now, floorId
       );
       logAction(req.user.id, req.user.email, "Update Floor", `Updated floor ${floorId}: ${name}`);
       res.json({ success: true, last_updated: now });
@@ -517,6 +527,27 @@ async function startServer() {
     db.prepare("DELETE FROM floors WHERE id = ?").run(req.params.id);
     logAction(req.user.id, req.user.email, "Delete Floor", `Deleted floor ${req.params.id}: ${floor?.name}`);
     res.json({ success: true });
+  });
+
+  app.put("/api/floors/reorder", editorAuth, (req: any, res) => {
+    const { floorIds } = req.body; // Array of floor IDs in new order
+    if (!Array.isArray(floorIds)) return res.status(400).json({ error: "Invalid floorIds" });
+
+    const updateStmt = db.prepare("UPDATE floors SET sort_order = ? WHERE id = ?");
+    const transaction = db.transaction((ids: number[]) => {
+      ids.forEach((id, index) => {
+        updateStmt.run(index, id);
+      });
+    });
+
+    try {
+      transaction(floorIds);
+      logAction(req.user.id, req.user.email, "Reorder Floors", `Reordered ${floorIds.length} floors`);
+      res.json({ success: true });
+    } catch (err) {
+      console.error("[Reorder] Failed:", err);
+      res.status(500).json({ error: "Reorder failed" });
+    }
   });
 
   app.get("/api/floors/:floorId/elements", (req, res) => {

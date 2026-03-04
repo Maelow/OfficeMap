@@ -29,9 +29,112 @@ import {
   Key,
   Pencil,
   User,
-  Clock
+  Clock,
+  GripVertical
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import {
+  DndContext,
+  closestCenter,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  DragEndEvent
+} from '@dnd-kit/core';
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+  useSortable
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+
+function SortableFloorItem({ 
+  floor, 
+  mode, 
+  activeFloorId, 
+  handleFloorChange, 
+  setEditingFloor, 
+  setNewFloorName, 
+  setIsPublished, 
+  setShowFloorModal, 
+  setFloorToDelete 
+}: any) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging
+  } = useSortable({ id: floor.id });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    zIndex: isDragging ? 50 : 'auto',
+    position: 'relative' as const,
+    opacity: isDragging ? 0.5 : 1,
+  };
+
+  return (
+    <div ref={setNodeRef} style={style} className="group flex flex-col gap-1">
+      <div className="flex items-center gap-2">
+        {mode === 'edit' && (
+          <div 
+            {...attributes} 
+            {...listeners} 
+            className="cursor-grab active:cursor-grabbing p-1 text-stone-400 hover:text-stone-600"
+          >
+            <GripVertical size={16} />
+          </div>
+        )}
+        <button
+          onClick={() => handleFloorChange(floor.id)}
+          className={`flex-1 flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-all ${
+            activeFloorId === floor.id
+              ? 'bg-stone-900 text-white shadow-lg border-none'
+              : 'text-stone-600 hover:bg-stone-50 border-none'
+          }`}
+        >
+          <div className="flex flex-col items-start">
+            <span>{floor.name}</span>
+            {floor.last_updated && (
+              <span className={`text-[9px] flex items-center gap-1 ${activeFloorId === floor.id ? 'text-stone-300' : 'text-stone-400'}`}>
+                <Clock size={8} />
+                {new Date(floor.last_updated).toLocaleString()}
+              </span>
+            )}
+          </div>
+          {activeFloorId === floor.id && <ChevronRight size={14} />}
+        </button>
+        {mode === 'edit' && (
+          <div className="flex items-center opacity-0 group-hover:opacity-100 transition-all">
+            <button
+              onClick={() => {
+                setEditingFloor(floor);
+                setNewFloorName(floor.name);
+                setIsPublished(floor.is_published !== 0);
+                setShowFloorModal(true);
+              }}
+              className="p-2 text-stone-400 hover:text-stone-900 transition-all"
+            >
+              <Settings size={14} />
+            </button>
+            <button
+              onClick={() => setFloorToDelete(floor.id)}
+              className="p-2 text-stone-400 hover:text-red-600 transition-all"
+            >
+              <Trash2 size={14} />
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export default function App() {
   console.log("[App] Rendering...");
@@ -81,6 +184,34 @@ export default function App() {
   const [showForceStart, setShowForceStart] = useState(false);
   const [showLogin, setShowLogin] = useState(false);
   
+  const sensors = useSensors(
+    useSensor(PointerSensor),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    })
+  );
+
+  const handleDragEnd = async (event: DragEndEvent) => {
+    const { active, over } = event;
+
+    if (over && active.id !== over.id) {
+      const oldIndex = floors.findIndex((f) => f.id === active.id);
+      const newIndex = floors.findIndex((f) => f.id === over.id);
+
+      const newFloors = arrayMove(floors, oldIndex, newIndex);
+      setFloors(newFloors);
+
+      try {
+        const headers: any = {};
+        if (password) headers['x-admin-password'] = password;
+        if (sessionToken) headers['x-auth-token'] = sessionToken;
+        await axios.put('/api/floors/reorder', { floorIds: newFloors.map(f => f.id) }, { headers });
+      } catch (err) {
+        console.error('Failed to save floor order', err);
+      }
+    }
+  };
+
   // UI State
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
@@ -399,7 +530,12 @@ export default function App() {
     }
   };
 
-  const handleSaveElements = async (newElements: Partial<MapElement>[], backgroundTransform?: { x: number, y: number, scale: number }, versionName?: string) => {
+  const handleSaveElements = async (
+    newElements: Partial<MapElement>[], 
+    backgroundTransform?: { x: number, y: number, scale: number }, 
+    versionName?: string,
+    centerPos?: { x: number, y: number }
+  ) => {
     if (!activeFloorId) return;
     try {
       const headers: any = {};
@@ -409,15 +545,30 @@ export default function App() {
       // Save elements
       await axios.post(`/api/floors/${activeFloorId}/elements`, { elements: newElements, versionName }, { headers });
       
-      // Save background transform if provided
-      if (backgroundTransform) {
+      // Save background transform or center pos if provided
+      if (backgroundTransform || centerPos) {
         const floor = floors.find(f => f.id === activeFloorId);
         if (floor) {
           const formData = new FormData();
           formData.append('name', floor.name);
-          formData.append('background_x', backgroundTransform.x.toString());
-          formData.append('background_y', backgroundTransform.y.toString());
-          formData.append('background_scale', backgroundTransform.scale.toString());
+          
+          if (backgroundTransform) {
+            formData.append('background_x', backgroundTransform.x.toString());
+            formData.append('background_y', backgroundTransform.y.toString());
+            formData.append('background_scale', backgroundTransform.scale.toString());
+          } else {
+            formData.append('background_x', (floor.background_x || 0).toString());
+            formData.append('background_y', (floor.background_y || 0).toString());
+            formData.append('background_scale', (floor.background_scale || 1).toString());
+          }
+
+          if (centerPos) {
+            formData.append('center_x', centerPos.x.toString());
+            formData.append('center_y', centerPos.y.toString());
+          } else {
+            formData.append('center_x', (floor.center_x || 0).toString());
+            formData.append('center_y', (floor.center_y || 0).toString());
+          }
           
           await axios.put(`/api/floors/${activeFloorId}`, formData, { 
             headers: { 
@@ -827,54 +978,33 @@ export default function App() {
                 )}
               </div>
               <div className="space-y-1">
-                {floors
-                  .filter(f => mode === 'edit' || f.is_published !== 0)
-                  .map(floor => (
-                  <div key={floor.id} className="group flex flex-col gap-1">
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => handleFloorChange(floor.id)}
-                        className={`flex-1 flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-all ${
-                          activeFloorId === floor.id
-                            ? 'bg-stone-900 text-white shadow-lg border-none'
-                            : 'text-stone-600 hover:bg-stone-50 border-none'
-                        }`}
-                      >
-                        <div className="flex flex-col items-start">
-                          <span>{floor.name}</span>
-                          {floor.last_updated && (
-                            <span className={`text-[9px] flex items-center gap-1 ${activeFloorId === floor.id ? 'text-stone-300' : 'text-stone-400'}`}>
-                              <Clock size={8} />
-                              {new Date(floor.last_updated).toLocaleString()}
-                            </span>
-                          )}
-                        </div>
-                        {activeFloorId === floor.id && <ChevronRight size={14} />}
-                      </button>
-                      {mode === 'edit' && (
-                        <div className="flex items-center opacity-0 group-hover:opacity-100 transition-all">
-                          <button
-                            onClick={() => {
-                              setEditingFloor(floor);
-                              setNewFloorName(floor.name);
-                              setIsPublished(floor.is_published !== 0);
-                              setShowFloorModal(true);
-                            }}
-                            className="p-2 text-stone-400 hover:text-stone-900 transition-all"
-                          >
-                            <Settings size={14} />
-                          </button>
-                          <button
-                            onClick={() => setFloorToDelete(floor.id)}
-                            className="p-2 text-stone-400 hover:text-red-600 transition-all"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                <DndContext 
+                  sensors={sensors}
+                  collisionDetection={closestCenter}
+                  onDragEnd={handleDragEnd}
+                >
+                  <SortableContext 
+                    items={floors.filter(f => mode === 'edit' || f.is_published !== 0).map(f => f.id)}
+                    strategy={verticalListSortingStrategy}
+                  >
+                    {floors
+                      .filter(f => mode === 'edit' || f.is_published !== 0)
+                      .map(floor => (
+                        <SortableFloorItem 
+                          key={floor.id}
+                          floor={floor}
+                          mode={mode}
+                          activeFloorId={activeFloorId}
+                          handleFloorChange={handleFloorChange}
+                          setEditingFloor={setEditingFloor}
+                          setNewFloorName={setNewFloorName}
+                          setIsPublished={setIsPublished}
+                          setShowFloorModal={setShowFloorModal}
+                          setFloorToDelete={setFloorToDelete}
+                        />
+                      ))}
+                  </SortableContext>
+                </DndContext>
                 {floors.length === 0 && (
                   <p className="text-xs text-stone-400 italic py-2">No floors added yet.</p>
                 )}

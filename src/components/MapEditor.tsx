@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Stage, Layer, Rect, Line, Group, Text, Circle, Transformer, Image as KonvaImage, RegularPolygon } from 'react-konva';
 import { MapElement, ObjectConfig, Floor, MapHistoryEntry } from '../types';
-import { LucideIcon, MousePointer2, Square, Minus, Table, Box, Trash2, Save, Undo2, ZoomIn, ZoomOut, CheckCircle2, Target, Move, Circle as CircleIcon, Palette, Copy, ChevronUp, ChevronDown, Image as ImageIcon, ImagePlus, Type, Bold, Italic, AlignCenter, Triangle, History as HistoryIcon, X, Loader2, Clock, User } from 'lucide-react';
+import { LucideIcon, MousePointer2, Square, Minus, Table, Box, Trash2, Save, Undo2, ZoomIn, ZoomOut, CheckCircle2, Target, Move, Circle as CircleIcon, Palette, Copy, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Image as ImageIcon, ImagePlus, Type, Bold, Italic, AlignCenter, Triangle, History as HistoryIcon, X, Loader2, Clock, User } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import axios from 'axios';
 
@@ -11,14 +11,14 @@ interface MapEditorProps {
   floor: Floor;
   elements: MapElement[];
   objectConfigs: ObjectConfig[];
-  onSave: (elements: Partial<MapElement>[], backgroundTransform?: { x: number, y: number, scale: number }, versionName?: string) => void;
+  onSave: (elements: Partial<MapElement>[], backgroundTransform?: { x: number, y: number, scale: number }, versionName?: string, centerPos?: { x: number, y: number }) => void;
   adminPassword: string;
   sessionToken?: string | null;
   onDirtyChange?: (isDirty: boolean) => void;
   onRollback?: () => void;
 }
 
-type Tool = 'select' | 'line' | 'shapes' | 'object' | 'image' | 'text';
+type Tool = 'select' | 'line' | 'shapes' | 'object' | 'image' | 'text' | 'center';
 
 const ImageElement = ({ url, ...props }: any) => {
   const [image, setImage] = useState<HTMLImageElement | null>(null);
@@ -40,6 +40,7 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
   const [newElement, setNewElement] = useState<any>(null);
   const [selectedObjectConfigId, setSelectedObjectConfigId] = useState<number | null>(null);
   const [objectId, setObjectId] = useState('');
+  const [publicId, setPublicId] = useState('');
   const [scale, setScale] = useState(1);
   const [isSaved, setIsSaved] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
@@ -62,8 +63,25 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
 
     window.addEventListener('resize', updateSize);
     updateSize();
-    return () => window.removeEventListener('resize', updateSize);
-  }, []);
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        // Don't delete if we're typing in an input
+        if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'TEXTAREA') {
+          return;
+        }
+        handleDelete();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      window.removeEventListener('resize', updateSize);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [selectedIds, elements]); // Need elements and selectedIds in dependency for handleDelete to work correctly if it's not using functional updates (it is using functional updates for elements but selectedIds is used)
+
 
   const fetchFloorHistory = async () => {
     setLoadingHistory(true);
@@ -127,6 +145,7 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
     text: 'New Text'
   });
   const [recentColors, setRecentColors] = useState<string[]>(['#10b981', '#ef4444', '#3b82f6', '#f59e0b', '#1c1917']);
+  const [centerPos, setCenterPos] = useState({ x: floor.center_x || 0, y: floor.center_y || 0 });
 
   const stageRef = useRef<any>(null);
   const transformerRef = useRef<any>(null);
@@ -239,7 +258,7 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
         radius: 15,
         configId: selectedObjectConfigId,
         objectId,
-        publicId: '',
+        publicId,
         showNameInView: true,
         showIdInView: true,
         label: `${config?.name}: ${objectId}`,
@@ -391,6 +410,8 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
           y: 100,
           width: img.width,
           height: img.height,
+          scaleX: 1,
+          scaleY: 1,
           opacity: 1,
           rotation: 0,
         };
@@ -409,7 +430,7 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
       const { id, type, ...data } = el;
       return { id, type, data };
     });
-    onSave(formatted, bgTransform, versionName);
+    onSave(formatted, bgTransform, versionName, centerPos);
     setVersionName('');
     setIsSaved(true);
     setTimeout(() => setIsSaved(false), 3000);
@@ -535,12 +556,14 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
             }
             
             if (item.type === 'image') {
+              // For images, we want to preserve scaleX/scaleY instead of baking it into width/height
+              // This allows for percentage-based scaling relative to original size
               return {
                 ...item,
                 x: node.x(),
                 y: node.y(),
-                width: Math.max(5, (item.width || 200) * scaleX),
-                height: Math.max(5, (item.height || 200) * scaleY),
+                scaleX: scaleX,
+                scaleY: scaleY,
                 rotation: node.rotation(),
               };
             }
@@ -624,6 +647,8 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
           y={el.y}
           width={el.width}
           height={el.height}
+          scaleX={el.scaleX || 1}
+          scaleY={el.scaleY || 1}
           opacity={el.opacity || 1}
           rotation={el.rotation || 0}
           stroke={isSelected ? '#ef4444' : undefined}
@@ -751,6 +776,7 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
             <ToolbarButton active={tool === 'shapes'} onClick={() => setTool('shapes')} icon={Square} label="Shapes" />
             <ToolbarButton active={tool === 'object'} onClick={() => setTool('object')} icon={Box} label="Object" />
             <ToolbarButton active={tool === 'text'} onClick={() => setTool('text')} icon={Type} label="Text" />
+            <ToolbarButton active={tool === 'center'} onClick={() => setTool('center')} icon={Target} label="Center" />
             <div className="relative">
               <ToolbarButton active={tool === 'image'} onClick={() => {}} icon={ImagePlus} label="Image" />
               <input 
@@ -1067,10 +1093,13 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
                 type="text"
                 placeholder="Public ID"
                 className="w-20 px-2 py-1 text-xs border border-stone-200 rounded bg-white text-center font-mono outline-none"
-                value={selectedElement?.type === 'object' ? (selectedElement.publicId || '') : ''}
+                value={selectedElement?.type === 'object' ? (selectedElement.publicId || '') : publicId}
                 onChange={(e) => {
+                  const val = e.target.value;
                   if (selectedElement?.type === 'object') {
-                    updateSelectedObject({ publicId: e.target.value });
+                    updateSelectedObject({ publicId: val });
+                  } else {
+                    setPublicId(val);
                   }
                 }}
               />
@@ -1189,9 +1218,9 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
 
           {/* Image Settings */}
           {selectedElement?.type === 'image' && !isMultiSelect && (
-            <div className="flex items-center gap-3 animate-in fade-in slide-in-from-left-2">
+            <div className="flex flex-col gap-3 animate-in fade-in slide-in-from-left-2">
               <div className="flex items-center gap-2">
-                <span className="text-xs font-medium text-stone-500">Opacity</span>
+                <span className="text-xs font-medium text-stone-500 w-16">Opacity</span>
                 <input 
                   type="range" 
                   min="0" 
@@ -1202,15 +1231,60 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
                   className="w-24 accent-stone-900"
                 />
               </div>
+              
+              {/* Scale Inputs */}
+              <div className="flex items-center gap-4">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-medium text-stone-500 w-16">Scale X %</span>
+                  <div className="relative">
+                    <input 
+                      type="number" 
+                      min="1" 
+                      max="1000" 
+                      value={Math.round((selectedElement.scaleX || 1) * 100)} 
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value);
+                        if (!isNaN(val)) {
+                          const newScale = val / 100;
+                          updateSelectedObject({ scaleX: newScale });
+                        }
+                      }}
+                      className="w-16 px-2 py-1 text-xs border border-stone-200 rounded focus:ring-2 focus:ring-stone-900 outline-none"
+                    />
+                    <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-stone-400 pointer-events-none">%</span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-medium text-stone-500 w-16">Scale Y %</span>
+                  <div className="relative">
+                    <input 
+                      type="number" 
+                      min="1" 
+                      max="1000" 
+                      value={Math.round((selectedElement.scaleY || 1) * 100)} 
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value);
+                        if (!isNaN(val)) {
+                          const newScale = val / 100;
+                          updateSelectedObject({ scaleY: newScale });
+                        }
+                      }}
+                      className="w-16 px-2 py-1 text-xs border border-stone-200 rounded focus:ring-2 focus:ring-stone-900 outline-none"
+                    />
+                    <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-stone-400 pointer-events-none">%</span>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
         </div>
       </div>
 
       <div className="flex-1 bg-stone-100 relative overflow-hidden flex justify-center items-start">
-        {/* Floating Zoom Controls */}
-        <div className="absolute bottom-6 right-6 flex flex-col gap-2 z-10">
-          <div className="flex flex-col bg-white rounded-lg shadow-md border border-stone-200 overflow-hidden">
+        {/* Floating Controls */}
+        <div className="absolute bottom-6 right-6 flex items-stretch gap-2 z-10">
+          {/* Zoom Controls */}
+          <div className="flex flex-col bg-white rounded-xl shadow-lg border border-stone-200 overflow-hidden w-10">
             <button 
               onClick={() => {
                 const stage = stageRef.current;
@@ -1218,12 +1292,12 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
                 stage.scale({ x: newScale, y: newScale });
                 setScale(newScale);
               }} 
-              className="p-2 hover:bg-stone-50 text-stone-600 transition-colors border-b border-stone-100"
+              className="flex-1 flex items-center justify-center hover:bg-stone-50 text-stone-600 transition-colors border-b border-stone-100"
               title="Zoom In"
             >
-              <ZoomIn size={20}/>
+              <ZoomIn size={18}/>
             </button>
-            <div className="px-2 py-1 text-[10px] font-mono text-center bg-stone-50 text-stone-500 border-b border-stone-100">
+            <div className="py-1 text-[9px] font-mono text-center bg-stone-50 text-stone-500 border-b border-stone-100">
               {Math.round(scale * 100)}%
             </div>
             <button 
@@ -1233,27 +1307,81 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
                 stage.scale({ x: newScale, y: newScale });
                 setScale(newScale);
               }} 
-              className="p-2 hover:bg-stone-50 text-stone-600 transition-colors"
+              className="flex-1 flex items-center justify-center hover:bg-stone-50 text-stone-600 transition-colors"
               title="Zoom Out"
             >
-              <ZoomOut size={20}/>
+              <ZoomOut size={18}/>
             </button>
           </div>
-          <button 
-            onClick={() => {
-              const stage = stageRef.current;
-              // Center without resetting zoom
-              stage.position({ 
-                x: dimensions.width / 2, 
-                y: dimensions.height / 2 
-              });
-              stage.batchDraw();
-            }}
-            className="p-3 bg-white text-stone-600 hover:bg-stone-50 rounded-full shadow-md border border-stone-200 transition-colors"
-            title="Center Map"
-          >
-            <Target size={20} />
-          </button>
+
+          {/* Panning Controls */}
+          <div className="grid grid-cols-3 gap-1 bg-white p-2 rounded-xl shadow-lg border border-stone-200">
+            <div />
+            <button 
+              onClick={() => {
+                const stage = stageRef.current;
+                stage.y(stage.y() + 50);
+                stage.batchDraw();
+              }}
+              className="p-2 hover:bg-stone-100 rounded-lg text-stone-600 transition-colors"
+              title="Move Up"
+            >
+              <ChevronUp size={20} />
+            </button>
+            <div />
+            
+            <button 
+              onClick={() => {
+                const stage = stageRef.current;
+                stage.x(stage.x() + 50);
+                stage.batchDraw();
+              }}
+              className="p-2 hover:bg-stone-100 rounded-lg text-stone-600 transition-colors"
+              title="Move Left"
+            >
+              <ChevronLeft size={20} />
+            </button>
+            <button 
+              onClick={() => {
+                const stage = stageRef.current;
+                // Center using manual center if available
+                stage.position({ 
+                  x: dimensions.width / 2 - centerPos.x * scale, 
+                  y: dimensions.height / 2 - centerPos.y * scale 
+                });
+                stage.batchDraw();
+              }}
+              className="p-2 bg-stone-50 hover:bg-stone-100 rounded-lg text-stone-900 transition-colors"
+              title="Center Map"
+            >
+              <Target size={20} />
+            </button>
+            <button 
+              onClick={() => {
+                const stage = stageRef.current;
+                stage.x(stage.x() - 50);
+                stage.batchDraw();
+              }}
+              className="p-2 hover:bg-stone-100 rounded-lg text-stone-600 transition-colors"
+              title="Move Right"
+            >
+              <ChevronRight size={20} />
+            </button>
+
+            <div />
+            <button 
+              onClick={() => {
+                const stage = stageRef.current;
+                stage.y(stage.y() - 50);
+                stage.batchDraw();
+              }}
+              className="p-2 hover:bg-stone-100 rounded-lg text-stone-600 transition-colors"
+              title="Move Down"
+            >
+              <ChevronDown size={20} />
+            </button>
+            <div />
+          </div>
         </div>
 
         <div className="canvas-container w-full flex-1" ref={containerRef}>
@@ -1284,12 +1412,55 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
                 </React.Fragment>
               ))}
 
-              {/* Center Marker */}
-              <Line points={[-10, 0, 10, 0]} stroke="#ef4444" strokeWidth={1} opacity={0.5} />
-              <Line points={[0, -10, 0, 10]} stroke="#ef4444" strokeWidth={1} opacity={0.5} />
-
+              {/* Elements Layer */}
               {elements.map(renderElement)}
               {newElement && renderElement(newElement)}
+
+              {/* Center Marker - Render on top if tool is center, otherwise render below elements (or just always on top?) */}
+              {/* The user specifically asked "display it at this moment on top of all elements" when selected. */}
+              {/* So we render it AFTER elements. */}
+              
+              <Group
+                x={centerPos.x}
+                y={centerPos.y}
+                draggable={tool === 'center'}
+                onDragEnd={(e) => {
+                  setCenterPos({ x: e.target.x(), y: e.target.y() });
+                }}
+                visible={true}
+                opacity={tool === 'center' ? 1 : 0.4} // Fade out when not active
+              >
+                {/* Always visible marker */}
+                <Line points={[-15, 0, 15, 0]} stroke="#ef4444" strokeWidth={2} />
+                <Line points={[0, -15, 0, 15]} stroke="#ef4444" strokeWidth={2} />
+                
+                {/* Enhanced visibility when tool is active */}
+                {tool === 'center' && (
+                  <>
+                    <Circle radius={20} stroke="#ef4444" strokeWidth={1} dash={[4, 4]} opacity={0.5} />
+                    <Circle radius={5} fill="#ef4444" opacity={0.8} />
+                    <Text 
+                      text="DRAG TO SET CENTER" 
+                      fontSize={10} 
+                      fill="#ef4444" 
+                      y={-25} 
+                      x={-50} 
+                      width={100}
+                      align="center"
+                      fontStyle="bold"
+                    />
+                  </>
+                )}
+                
+                <Text 
+                  text="MAP CENTER" 
+                  fontSize={10} 
+                  fill="#ef4444" 
+                  y={18} 
+                  x={-30} 
+                  fontStyle="bold"
+                />
+              </Group>
 
               {selectedIds.length > 0 && tool === 'select' && (
                 <Transformer

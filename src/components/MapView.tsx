@@ -33,16 +33,35 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
   const [labelsData, setLabelsData] = useState<Record<string, { value: string, color?: string }>>({});
   const [fetchingLabels, setFetchingLabels] = useState(false);
   const [viewAsLabel, setViewAsLabel] = useState(false);
+  const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
   const stageRef = useRef<any>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const centerMap = () => {
+    if (stageRef.current && floor) {
+      const stage = stageRef.current;
+      const centerX = floor.center_x || 0;
+      const centerY = floor.center_y || 0;
+      
+      stage.position({
+        x: dimensions.width / 2 - centerX * scale,
+        y: dimensions.height / 2 - centerY * scale
+      });
+      stage.batchDraw();
+    }
+  };
+
+  useEffect(() => {
+    centerMap();
+  }, [floor?.id, dimensions.width, dimensions.height]);
 
   useEffect(() => {
     const updateSize = () => {
       if (containerRef.current) {
-        setDimensions({
-          width: containerRef.current.offsetWidth,
-          height: containerRef.current.offsetHeight
-        });
+        const width = containerRef.current.offsetWidth;
+        const height = containerRef.current.offsetHeight;
+        setDimensions({ width, height });
+        setIsMobile(width < 768);
       }
     };
 
@@ -262,6 +281,15 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
 
   const getTooltipPosition = () => {
     if (!hoveredObject || !stageRef.current) return { left: 0, top: 0 };
+    
+    if (isMobile) {
+      return {
+        left: '50%',
+        top: '50%',
+        transform: 'translate(-50%, -50%)'
+      };
+    }
+
     const stage = stageRef.current;
     const pos = hoveredObject.data;
     
@@ -292,13 +320,7 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
           setScale(newScale);
         }} className="p-1.5 hover:bg-stone-100 rounded transition-colors text-stone-600"><ZoomIn size={18}/></button>
         <div className="w-px h-6 bg-stone-200 mx-1" />
-        <button onClick={() => {
-          const stage = stageRef.current;
-          stage.position({ x: 0, y: 0 });
-          stage.scale({ x: 1, y: 1 });
-          setScale(1);
-          stage.batchDraw();
-        }} className="p-1.5 hover:bg-stone-100 rounded transition-colors text-stone-600" title="Center Map"><Target size={18}/></button>
+        <button onClick={centerMap} className="p-1.5 hover:bg-stone-100 rounded transition-colors text-stone-600" title="Center Map"><Target size={18}/></button>
         <div className="w-px h-6 bg-stone-200 mx-1" />
         <button 
           onClick={handlePrint} 
@@ -441,6 +463,8 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
                     y={data.y}
                     width={data.width}
                     height={data.height}
+                    scaleX={data.scaleX || 1}
+                    scaleY={data.scaleY || 1}
                     opacity={data.opacity || 1}
                     rotation={data.rotation || 0}
                   />
@@ -493,8 +517,10 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
                     x={data.x}
                     y={data.y}
                     rotation={rotation}
-                    onMouseEnter={() => handleObjectHover(el)}
-                    onMouseLeave={() => handleObjectHover(null)}
+                    onMouseEnter={() => !isMobile && handleObjectHover(el)}
+                    onMouseLeave={() => !isMobile && handleObjectHover(null)}
+                    onClick={() => isMobile && handleObjectHover(el)}
+                    onTap={() => isMobile && handleObjectHover(el)}
                     className="cursor-pointer"
                   >
                     {data.shape === 'rect' ? (
@@ -566,18 +592,26 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
             initial={{ opacity: 0, y: 10, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, scale: 0.95 }}
-            className="fixed z-50 pointer-events-none"
+            className={`fixed z-50 ${isMobile ? 'pointer-events-auto' : 'pointer-events-none'}`}
             style={getTooltipPosition()}
           >
-            <div className="bg-white/90 backdrop-blur-md border border-stone-200 p-4 rounded-xl shadow-xl min-w-[200px]">
+            <div className="bg-white/90 backdrop-blur-md border border-stone-200 p-4 rounded-xl shadow-xl min-w-[240px] relative">
+              {isMobile && (
+                <button 
+                  onClick={() => handleObjectHover(null)}
+                  className="absolute top-2 right-2 p-1 hover:bg-stone-100 rounded-full text-stone-400 transition-colors"
+                >
+                  <X size={16} />
+                </button>
+              )}
               {loading ? (
-                <div className="flex items-center gap-2 text-stone-500">
+                <div className="flex items-center gap-2 text-stone-500 py-4">
                   <div className="w-4 h-4 border-2 border-stone-300 border-t-stone-600 rounded-full animate-spin" />
                   <span className="text-sm">Loading data...</span>
                 </div>
               ) : objectData ? (
                 <div>
-                  <div className="flex items-baseline gap-2 mb-2 border-b border-stone-100 pb-2">
+                  <div className="flex items-baseline gap-2 mb-2 border-b border-stone-100 pb-2 pr-6">
                     {objectData.showName && <h3 className="font-semibold text-stone-900">{objectData.name}</h3>}
                     {objectData.showId && <span className="text-xs font-mono text-stone-500">#{objectData.id}</span>}
                   </div>
