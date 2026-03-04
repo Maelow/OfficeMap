@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Stage, Layer, Rect, Line, Group, Text, Circle, Image as KonvaImage, Label, Tag } from 'react-konva';
 import { MapElement, ObjectConfig, Floor } from '../types';
 import { motion, AnimatePresence } from 'motion/react';
@@ -37,6 +37,18 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
   const [focusedObjectId, setFocusedObjectId] = useState<string | null>(null);
   const stageRef = useRef<any>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const renderedElements = useMemo(() => {
+    if (!focusedObjectId) return elements;
+    
+    const focusedEl = elements.find(el => el.id === focusedObjectId);
+    if (!focusedEl) return elements;
+    
+    // Create a new array where the focused element is at the end (top)
+    // The rest keep their relative order
+    const others = elements.filter(el => el.id !== focusedObjectId);
+    return [...others, focusedEl];
+  }, [elements, focusedObjectId]);
 
   const centerMap = () => {
     if (stageRef.current && floor) {
@@ -287,7 +299,6 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
       return {
         left: '50%',
         top: '50%',
-        transform: 'translate(-50%, -50%)',
         width: '90%',
         maxWidth: '320px',
         maxHeight: '80vh'
@@ -435,7 +446,7 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
                   <Line points={[-2500, i * 50 - 2500, 2500, i * 50 - 2500]} stroke="#f1f5f9" strokeWidth={1} />
                 </React.Fragment>
               ))}
-              {elements.map((el: any) => {
+              {renderedElements.map((el: any) => {
               const data = el.data;
               const rotation = data.rotation || 0;
               const isFocused = focusedObjectId === el.id;
@@ -538,15 +549,6 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
                       }
                     }}
                     className="cursor-pointer"
-                    zIndex={isFocused ? 9999 : undefined} // Konva doesn't support zIndex prop directly on components usually, but we can use ref to move it. 
-                    // Actually, React-Konva renders in order. To bring to front, we should render it last.
-                    // But re-sorting the array on every render is expensive.
-                    // A better way is to use the `moveToTop()` method on the node.
-                    ref={node => {
-                      if (node && isFocused) {
-                        node.moveToTop();
-                      }
-                    }}
                   >
                     {data.shape === 'rect' ? (
                       <Rect
@@ -614,9 +616,9 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
       <AnimatePresence>
         {hoveredObject && (
           <motion.div
-            initial={{ opacity: 0, y: 10, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95 }}
+            initial={isMobile ? { opacity: 0, x: "-50%", y: "-45%", scale: 0.95 } : { opacity: 0, y: 10, scale: 0.95 }}
+            animate={isMobile ? { opacity: 1, x: "-50%", y: "-50%", scale: 1 } : { opacity: 1, y: 0, scale: 1 }}
+            exit={isMobile ? { opacity: 0, x: "-50%", y: "-45%", scale: 0.95 } : { opacity: 0, scale: 0.95 }}
             className={`fixed z-50 ${isMobile ? 'pointer-events-auto' : 'pointer-events-none'}`}
             style={getTooltipPosition()}
           >
