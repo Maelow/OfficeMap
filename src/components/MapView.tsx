@@ -34,6 +34,7 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
   const [fetchingLabels, setFetchingLabels] = useState(false);
   const [viewAsLabel, setViewAsLabel] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
+  const [focusedObjectId, setFocusedObjectId] = useState<string | null>(null);
   const stageRef = useRef<any>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -286,7 +287,10 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
       return {
         left: '50%',
         top: '50%',
-        transform: 'translate(-50%, -50%)'
+        transform: 'translate(-50%, -50%)',
+        width: '90%',
+        maxWidth: '320px',
+        maxHeight: '80vh'
       };
     }
 
@@ -434,6 +438,7 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
               {elements.map((el: any) => {
               const data = el.data;
               const rotation = data.rotation || 0;
+              const isFocused = focusedObjectId === el.id;
               
               if (el.type === 'line' || el.type === 'wall' || el.type === 'window') {
                 return (
@@ -519,9 +524,29 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
                     rotation={rotation}
                     onMouseEnter={() => !isMobile && handleObjectHover(el)}
                     onMouseLeave={() => !isMobile && handleObjectHover(null)}
-                    onClick={() => isMobile && handleObjectHover(el)}
-                    onTap={() => isMobile && handleObjectHover(el)}
+                    onClick={() => {
+                      if (isMobile) {
+                        handleObjectHover(el);
+                      } else {
+                        // On desktop, bring to front temporarily
+                        setFocusedObjectId(el.id);
+                      }
+                    }}
+                    onTap={() => {
+                      if (isMobile) {
+                        handleObjectHover(el);
+                      }
+                    }}
                     className="cursor-pointer"
+                    zIndex={isFocused ? 9999 : undefined} // Konva doesn't support zIndex prop directly on components usually, but we can use ref to move it. 
+                    // Actually, React-Konva renders in order. To bring to front, we should render it last.
+                    // But re-sorting the array on every render is expensive.
+                    // A better way is to use the `moveToTop()` method on the node.
+                    ref={node => {
+                      if (node && isFocused) {
+                        node.moveToTop();
+                      }
+                    }}
                   >
                     {data.shape === 'rect' ? (
                       <Rect
@@ -595,7 +620,7 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
             className={`fixed z-50 ${isMobile ? 'pointer-events-auto' : 'pointer-events-none'}`}
             style={getTooltipPosition()}
           >
-            <div className="bg-white/90 backdrop-blur-md border border-stone-200 p-4 rounded-xl shadow-xl min-w-[240px] relative">
+            <div className="bg-white/90 backdrop-blur-md border border-stone-200 p-4 rounded-xl shadow-xl min-w-[240px] relative max-h-[80vh] overflow-y-auto">
               {isMobile && (
                 <button 
                   onClick={() => handleObjectHover(null)}
