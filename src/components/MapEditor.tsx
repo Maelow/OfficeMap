@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Stage, Layer, Rect, Line, Group, Text, Circle, Transformer, Image as KonvaImage, RegularPolygon } from 'react-konva';
 import { MapElement, ObjectConfig, Floor, MapHistoryEntry } from '../types';
-import { LucideIcon, MousePointer2, Square, Minus, Table, Box, Trash2, Save, Undo2, ZoomIn, ZoomOut, CheckCircle2, Target, Move, Circle as CircleIcon, Palette, Copy, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Image as ImageIcon, ImagePlus, Type, Bold, Italic, AlignCenter, Triangle, History as HistoryIcon, X, Loader2, Clock, User } from 'lucide-react';
+import { LucideIcon, MousePointer2, Square, Minus, Table, Box, Trash2, Save, Undo2, ZoomIn, ZoomOut, CheckCircle2, Target, Move, Circle as CircleIcon, Palette, Copy, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Image as ImageIcon, ImagePlus, Type, Bold, Italic, AlignCenter, Triangle, History as HistoryIcon, X, Loader2, Clock, User, Download, RefreshCw } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import axios from 'axios';
 
@@ -423,6 +423,67 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
       console.error(err);
       // alert('Failed to upload image');
     }
+  };
+
+  const handleImageReplace = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !selectedElement || selectedElement.type !== 'image') return;
+
+    const formData = new FormData();
+    formData.append('file', file);
+
+    try {
+      const headers: any = { 'Content-Type': 'multipart/form-data' };
+      if (password) headers['x-admin-password'] = password;
+      if (sessionToken) headers['x-auth-token'] = sessionToken;
+
+      const res = await axios.post('/api/upload', formData, { headers });
+      
+      // Load new image to get dimensions
+      const img = new window.Image();
+      img.src = res.data.url;
+      img.onload = () => {
+        saveToHistory();
+        
+        // We want to preserve the rendered size.
+        // Current rendered width = selectedElement.width * selectedElement.scaleX
+        // New rendered width = img.width * newScaleX
+        // So: newScaleX = (selectedElement.width * selectedElement.scaleX) / img.width
+        
+        const currentRenderedWidth = (selectedElement.width || 0) * (selectedElement.scaleX || 1);
+        const currentRenderedHeight = (selectedElement.height || 0) * (selectedElement.scaleY || 1);
+        
+        const newScaleX = currentRenderedWidth / img.width;
+        const newScaleY = currentRenderedHeight / img.height;
+
+        updateSelectedObject({
+          url: res.data.url,
+          width: img.width,
+          height: img.height,
+          scaleX: newScaleX,
+          scaleY: newScaleY
+        });
+      };
+    } catch (err) {
+      console.error(err);
+      // alert('Failed to replace image');
+    }
+  };
+
+  const handleImageDownload = () => {
+    if (!selectedElement || selectedElement.type !== 'image' || !selectedElement.url) return;
+    
+    const link = document.createElement('a');
+    link.href = selectedElement.url;
+    link.download = `image-${selectedElement.id}.png`; // Browser might ignore filename for cross-origin
+    link.target = '_blank';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const adjustColor = (color: string, amount: number) => {
+    return '#' + color.replace(/^#/, '').replace(/../g, color => ('0' + Math.min(255, Math.max(0, parseInt(color, 16) + amount)).toString(16)).substr(-2));
   };
 
   const handleSave = () => {
@@ -1011,8 +1072,14 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
                   value={selectedElement?.type === 'object' ? selectedElement.fill : objectColor}
                   onChange={(e) => {
                     const color = e.target.value;
-                    if (selectedElement?.type === 'object') updateSelectedObject({ fill: color });
-                    else setObjectColor(color);
+                    const darkerColor = adjustColor(color, -40); // Darken by 40
+                    
+                    if (selectedElement?.type === 'object') {
+                      updateSelectedObject({ fill: color, stroke: darkerColor });
+                    } else {
+                      setObjectColor(color);
+                      setObjectStroke(darkerColor);
+                    }
                     addRecentColor(color);
                   }}
                 />
@@ -1023,8 +1090,13 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
                       className="w-3 h-3 rounded-full border border-stone-200"
                       style={{ backgroundColor: c }}
                       onClick={() => {
-                        if (selectedElement?.type === 'object') updateSelectedObject({ fill: c });
-                        else setObjectColor(c);
+                        const darkerColor = adjustColor(c, -40);
+                        if (selectedElement?.type === 'object') {
+                          updateSelectedObject({ fill: c, stroke: darkerColor });
+                        } else {
+                          setObjectColor(c);
+                          setObjectStroke(darkerColor);
+                        }
                         addRecentColor(c);
                       }}
                     />
@@ -1218,9 +1290,9 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
 
           {/* Image Settings */}
           {selectedElement?.type === 'image' && !isMultiSelect && (
-            <div className="flex flex-col gap-3 animate-in fade-in slide-in-from-left-2">
+            <div className="flex flex-wrap items-center gap-4 animate-in fade-in slide-in-from-left-2">
               <div className="flex items-center gap-2">
-                <span className="text-xs font-medium text-stone-500 w-16">Opacity</span>
+                <span className="text-xs font-medium text-stone-500">Opacity</span>
                 <input 
                   type="range" 
                   min="0" 
@@ -1233,46 +1305,74 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
               </div>
               
               {/* Scale Inputs */}
-              <div className="flex items-center gap-4">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-medium text-stone-500 w-16">Scale X %</span>
-                  <div className="relative">
-                    <input 
-                      type="number" 
-                      min="1" 
-                      max="1000" 
-                      value={Math.round((selectedElement.scaleX || 1) * 100)} 
-                      onChange={(e) => {
-                        const val = parseFloat(e.target.value);
-                        if (!isNaN(val)) {
-                          const newScale = val / 100;
-                          updateSelectedObject({ scaleX: newScale });
-                        }
-                      }}
-                      className="w-16 px-2 py-1 text-xs border border-stone-200 rounded focus:ring-2 focus:ring-stone-900 outline-none"
-                    />
-                    <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-stone-400 pointer-events-none">%</span>
-                  </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-medium text-stone-500">Scale X %</span>
+                <div className="relative">
+                  <input 
+                    type="number" 
+                    min="1" 
+                    max="1000" 
+                    value={Math.round((selectedElement.scaleX || 1) * 100)} 
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value);
+                      if (!isNaN(val)) {
+                        const newScale = val / 100;
+                        updateSelectedObject({ scaleX: newScale });
+                      }
+                    }}
+                    className="w-16 px-2 py-1 text-xs border border-stone-200 rounded focus:ring-2 focus:ring-stone-900 outline-none"
+                  />
+                  <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-stone-400 pointer-events-none">%</span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-medium text-stone-500 w-16">Scale Y %</span>
-                  <div className="relative">
-                    <input 
-                      type="number" 
-                      min="1" 
-                      max="1000" 
-                      value={Math.round((selectedElement.scaleY || 1) * 100)} 
-                      onChange={(e) => {
-                        const val = parseFloat(e.target.value);
-                        if (!isNaN(val)) {
-                          const newScale = val / 100;
-                          updateSelectedObject({ scaleY: newScale });
-                        }
-                      }}
-                      className="w-16 px-2 py-1 text-xs border border-stone-200 rounded focus:ring-2 focus:ring-stone-900 outline-none"
-                    />
-                    <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-stone-400 pointer-events-none">%</span>
-                  </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-medium text-stone-500">Scale Y %</span>
+                <div className="relative">
+                  <input 
+                    type="number" 
+                    min="1" 
+                    max="1000" 
+                    value={Math.round((selectedElement.scaleY || 1) * 100)} 
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value);
+                      if (!isNaN(val)) {
+                        const newScale = val / 100;
+                        updateSelectedObject({ scaleY: newScale });
+                      }
+                    }}
+                    className="w-16 px-2 py-1 text-xs border border-stone-200 rounded focus:ring-2 focus:ring-stone-900 outline-none"
+                  />
+                  <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-stone-400 pointer-events-none">%</span>
+                </div>
+              </div>
+
+              {/* Image Actions */}
+              <div className="flex items-center gap-2 border-l border-stone-200 pl-2">
+                <button
+                  onClick={handleImageDownload}
+                  className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-stone-600 hover:bg-stone-100 rounded transition-colors"
+                  title="Download Image"
+                >
+                  <Download size={14} />
+                  Download
+                </button>
+                
+                <div className="relative">
+                  <button
+                    className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-stone-600 hover:bg-stone-100 rounded transition-colors"
+                    title="Replace Image"
+                  >
+                    <RefreshCw size={14} />
+                    Replace
+                  </button>
+                  <input 
+                    type="file" 
+                    accept="image/*" 
+                    className="absolute inset-0 opacity-0 cursor-pointer" 
+                    onChange={handleImageReplace}
+                    title="Replace Image"
+                  />
                 </div>
               </div>
             </div>
