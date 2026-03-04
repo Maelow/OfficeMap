@@ -1386,8 +1386,8 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
 const ToolbarButton = ({ active, onClick, icon: Icon, label }: { active: boolean, onClick: () => void, icon: LucideIcon, label: string }) => (
   <button
     onClick={onClick}
-    className={`flex items-center gap-2 px-3 py-1.5 rounded-md transition-all ${
-      active ? 'bg-stone-900 text-white shadow-sm ring-1 ring-stone-900' : 'text-stone-600 hover:bg-stone-100'
+    className={`flex items-center gap-2 px-3 py-1.5 rounded-md transition-all border-none ${
+      active ? 'bg-stone-900 text-white shadow-md' : 'text-stone-600 hover:bg-stone-100'
     }`}
   >
     <Icon size={18} />

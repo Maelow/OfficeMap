@@ -1,19 +1,39 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
 @import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
 
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  
+  --color-stone-50: #fafaf9;
+  --color-stone-100: #f5f5f4;
+  --color-stone-200: #e7e5e4;
+  --color-stone-300: #d6d3d1;
+  --color-stone-400: #a8a29e;
+  --color-stone-500: #78716c;
+  --color-stone-600: #57534e;
+  --color-stone-700: #44403c;
+  --color-stone-800: #292524;
+  --color-stone-900: #1c1917;
+  --color-stone-950: #0c0a09;
 }
 
 @layer base {
+  *, ::before, ::after {
+    border-color: var(--color-stone-200, currentColor);
+  }
+
   button {
     @apply cursor-pointer;
     color: inherit;
+    background-color: transparent;
+    border-radius: 0;
   }
   
   svg {
     color: inherit;
+    display: inline-block;
+    vertical-align: middle;
   }
 
   a {
@@ -26,12 +46,14 @@
   --primary-color: #10b981;
   --text-color: #1c1917;
   --icon-color: #78716c;
+  --background-color: #f5f5f4;
+  --menu-item-color: #ffffff;
 }
 
 body {
-  @apply font-sans;
-  background-color: var(--background-color, #f5f5f4);
-  color: var(--text-color, #1c1917);
+  @apply font-sans antialiased;
+  background-color: var(--background-color);
+  color: var(--text-color);
 }
 
 .text-secondary {

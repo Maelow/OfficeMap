@@ -637,8 +637,8 @@ export default function App() {
           <div className="flex bg-stone-100 p-1 rounded-lg">
             <button
               onClick={() => handleModeChange('view')}
-              className={`flex items-center gap-2 px-3 md:px-4 py-1.5 rounded-md text-xs md:text-sm font-medium transition-all ${
-                mode === 'view' ? 'bg-white text-stone-900 shadow-sm ring-1 ring-stone-200' : 'text-stone-500 hover:text-stone-700'
+              className={`flex items-center gap-2 px-3 md:px-4 py-1.5 rounded-md text-xs md:text-sm font-medium transition-all border-none ${
+                mode === 'view' ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500 hover:text-stone-700'
               }`}
             >
               <LayoutDashboard size={14} className="md:w-4 md:h-4" />
@@ -650,8 +650,8 @@ export default function App() {
             {(!isUser || isAdmin || isEditor) && (
               <button
                 onClick={() => (isAdmin || isEditor) ? handleModeChange('edit') : setShowLogin(true)}
-                className={`flex items-center gap-2 px-3 md:px-4 py-1.5 rounded-md text-xs md:text-sm font-medium transition-all ${
-                  mode === 'edit' ? 'bg-white text-stone-900 shadow-sm ring-1 ring-stone-200' : 'text-stone-500 hover:text-stone-700'
+                className={`flex items-center gap-2 px-3 md:px-4 py-1.5 rounded-md text-xs md:text-sm font-medium transition-all border-none ${
+                  mode === 'edit' ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500 hover:text-stone-700'
                 } ${!(isAdmin || isEditor) ? 'hover:bg-stone-200/50' : ''}`}
               >
                 <Settings size={14} className="md:w-4 md:h-4" />
@@ -663,8 +663,8 @@ export default function App() {
             {isAdmin && (
               <button
                 onClick={() => handleModeChange('settings')}
-                className={`flex items-center gap-2 px-3 md:px-4 py-1.5 rounded-md text-xs md:text-sm font-medium transition-all ${
-                  mode === 'settings' ? 'bg-white text-stone-900 shadow-sm ring-1 ring-stone-200' : 'text-stone-500 hover:text-stone-700'
+                className={`flex items-center gap-2 px-3 md:px-4 py-1.5 rounded-md text-xs md:text-sm font-medium transition-all border-none ${
+                  mode === 'settings' ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500 hover:text-stone-700'
                 }`}
               >
                 <Sliders size={14} className="md:w-4 md:h-4" />
@@ -816,8 +816,8 @@ export default function App() {
                         onClick={() => handleFloorChange(floor.id)}
                         className={`flex-1 flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-all ${
                           activeFloorId === floor.id
-                            ? 'bg-stone-900 text-white shadow-md ring-1 ring-stone-900'
-                            : 'text-stone-600 hover:bg-stone-50'
+                            ? 'bg-stone-900 text-white shadow-lg border-none'
+                            : 'text-stone-600 hover:bg-stone-50 border-none'
                         }`}
                       >
                         <div className="flex flex-col items-start">
