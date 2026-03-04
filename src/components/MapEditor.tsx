@@ -47,6 +47,23 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [versionName, setVersionName] = useState('');
   const [confirmRollbackId, setConfirmRollbackId] = useState<number | null>(null);
+  const [dimensions, setDimensions] = useState({ width: window.innerWidth, height: window.innerHeight });
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const updateSize = () => {
+      if (containerRef.current) {
+        setDimensions({
+          width: containerRef.current.offsetWidth,
+          height: containerRef.current.offsetHeight
+        });
+      }
+    };
+
+    window.addEventListener('resize', updateSize);
+    updateSize();
+    return () => window.removeEventListener('resize', updateSize);
+  }, []);
 
   const fetchFloorHistory = async () => {
     setLoadingHistory(true);
@@ -1227,8 +1244,8 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
               const stage = stageRef.current;
               // Center without resetting zoom
               stage.position({ 
-                x: window.innerWidth / 2, 
-                y: window.innerHeight / 2 
+                x: dimensions.width / 2, 
+                y: dimensions.height / 2 
               });
               stage.batchDraw();
             }}
@@ -1239,10 +1256,10 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
           </button>
         </div>
 
-        <div className="canvas-container w-full h-full">
+        <div className="canvas-container w-full flex-1" ref={containerRef}>
           <Stage
-            width={window.innerWidth}
-            height={window.innerHeight}
+            width={dimensions.width}
+            height={dimensions.height}
             onMouseDown={handleMouseDown}
             onMouseMove={handleMouseMove}
             onMouseUp={handleMouseUp}

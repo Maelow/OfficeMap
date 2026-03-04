@@ -36,13 +36,13 @@ import { motion, AnimatePresence } from 'motion/react';
 export default function App() {
   console.log("[App] Rendering...");
   const [mode, setMode] = useState<'view' | 'edit' | 'settings'>('view');
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [isUser, setIsUser] = useState(false);
-  const [isEditor, setIsEditor] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(() => localStorage.getItem('isAdmin') === 'true');
+  const [isUser, setIsUser] = useState(() => localStorage.getItem('isUser') === 'true');
+  const [isEditor, setIsEditor] = useState(() => localStorage.getItem('isEditor') === 'true');
   const [login, setLogin] = useState('');
-  const [password, setPassword] = useState('');
-  const [sessionToken, setSessionToken] = useState<string | null>(null);
-  const [loginMethod, setLoginMethod] = useState<'password' | 'oauth'>('password');
+  const [password, setPassword] = useState(() => localStorage.getItem('password') || '');
+  const [sessionToken, setSessionToken] = useState<string | null>(() => localStorage.getItem('sessionToken'));
+  const [loginMethod, setLoginMethod] = useState<'password' | 'oauth'>(() => (localStorage.getItem('loginMethod') as any) || 'password');
   const [loginError, setLoginError] = useState<string | null>(null);
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [floors, setFloors] = useState<Floor[]>([]);
@@ -111,6 +111,13 @@ export default function App() {
         setLoginMethod('oauth');
         setMode((user.isAdmin || user.isEditor) ? 'edit' : 'view');
         setShowLogin(false);
+
+        // Persist session
+        localStorage.setItem('sessionToken', token);
+        localStorage.setItem('isAdmin', String(user.isAdmin));
+        localStorage.setItem('isUser', String(user.isUser));
+        localStorage.setItem('isEditor', String(user.isEditor || user.isAdmin));
+        localStorage.setItem('loginMethod', 'oauth');
       } else if (event.data?.type === 'OAUTH_AUTH_ERROR') {
         setLoginError(event.data.error);
         setTimeout(() => setLoginError(null), 5000);
@@ -177,6 +184,22 @@ export default function App() {
     if (window.innerWidth < 768) setIsSidebarOpen(false);
   };
 
+  const handleLogout = () => {
+    setIsAdmin(false); 
+    setIsUser(false); 
+    setIsEditor(false);
+    setMode('view'); 
+    setPassword(''); 
+    setLogin(''); 
+    setSessionToken(null);
+    localStorage.removeItem('sessionToken');
+    localStorage.removeItem('isAdmin');
+    localStorage.removeItem('isUser');
+    localStorage.removeItem('isEditor');
+    localStorage.removeItem('password');
+    localStorage.removeItem('loginMethod');
+  };
+
   const confirmNavigation = () => {
     if (!pendingNavigation) return;
 
@@ -187,13 +210,7 @@ export default function App() {
       setActiveFloorId(pendingNavigation.value);
       if (window.innerWidth < 768) setIsSidebarOpen(false);
     } else if (pendingNavigation.type === 'logout') {
-      setIsAdmin(false); 
-      setIsUser(false); 
-      setIsEditor(false);
-      setMode('view'); 
-      setPassword(''); 
-      setLogin(''); 
-      setSessionToken(null);
+      handleLogout();
     }
 
     setHasUnsavedChanges(false);
@@ -312,6 +329,14 @@ export default function App() {
         setLoginMethod('password');
         setMode((res.data.isAdmin || res.data.isEditor) ? 'edit' : 'view');
         setShowLogin(false);
+
+        // Persist session
+        localStorage.setItem('sessionToken', res.data.token);
+        localStorage.setItem('isAdmin', String(res.data.isAdmin));
+        localStorage.setItem('isUser', String(res.data.isUser));
+        localStorage.setItem('isEditor', String(res.data.isEditor || res.data.isAdmin));
+        localStorage.setItem('password', password);
+        localStorage.setItem('loginMethod', 'password');
       }
     } catch (err: any) {
       setLoginError(err.response?.data?.error || 'INVALID CREDENTIALS');
@@ -597,7 +622,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col" style={{ backgroundColor: 'var(--background-color)' }}>
+    <div className="h-screen flex flex-col overflow-hidden" style={{ backgroundColor: 'var(--background-color)' }}>
       {!settings.isInitialized && (
         <SetupWizard onComplete={(newPassword, newToken) => {
           setPassword(newPassword);
@@ -628,8 +653,8 @@ export default function App() {
             )}
           </div>
           <div>
-            <h1 className="font-bold text-stone-900 tracking-tight leading-none text-sm md:text-base">{settings.siteTitle}</h1>
-            <p className="text-[10px] text-stone-400 uppercase tracking-widest font-bold mt-1 hidden md:block">{settings.siteSubtitle}</p>
+            <h1 className="font-bold text-stone-900 tracking-tight leading-none text-sm md:text-base truncate max-w-[120px] md:max-w-xs">{settings.siteTitle}</h1>
+            <p className="text-[10px] text-stone-400 uppercase tracking-widest font-bold mt-1 hidden md:block truncate max-w-xs">{settings.siteSubtitle}</p>
           </div>
         </div>
 
@@ -763,12 +788,7 @@ export default function App() {
                     setShowNavigationConfirm(true);
                     return;
                   }
-                  setIsAdmin(false); 
-                  setIsUser(false); 
-                  setMode('view'); 
-                  setPassword(''); 
-                  setLogin(''); 
-                  setSessionToken(null); 
+                  handleLogout();
                 }}
                 className="flex items-center gap-2 px-3 py-1.5 text-red-600 hover:bg-red-50 rounded-lg transition-colors text-sm font-medium"
               >
@@ -885,7 +905,7 @@ export default function App() {
               onDirtyChange={setHasUnsavedChanges}
             />
           ) : activeFloorId ? (
-            <div className="flex-1 h-full">
+            <div className="flex-1 overflow-hidden">
               {mode === 'view' ? (
                 <MapView 
                   elements={elements} 

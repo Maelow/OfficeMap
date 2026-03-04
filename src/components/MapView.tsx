@@ -384,8 +384,8 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
         )}
       </AnimatePresence>
 
-      <div className="flex-1 relative" ref={containerRef}>
-        <div className="canvas-container w-full h-full">
+      <div className="flex-1 relative flex flex-col overflow-hidden" ref={containerRef}>
+        <div className="canvas-container w-full flex-1">
           <Stage 
             width={dimensions.width} 
             height={dimensions.height}
