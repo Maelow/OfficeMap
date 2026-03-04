@@ -6,6 +6,22 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+@layer base {
+  button {
+    @apply cursor-pointer;
+    color: inherit;
+  }
+  
+  svg {
+    color: inherit;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+}
+
 :root {
   --primary-color: #10b981;
   --text-color: #1c1917;

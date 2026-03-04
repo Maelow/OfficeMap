@@ -403,12 +403,12 @@ export default function App() {
         }
       }
       
-      alert('Map saved successfully!');
+      // alert('Map saved successfully!');
       fetchElements(activeFloorId);
       fetchFloors(); // Refresh floors to get updated transform
     } catch (err) {
       console.error(err);
-      alert('Failed to save map');
+      // alert('Failed to save map');
     }
   };
 
@@ -638,7 +638,7 @@ export default function App() {
             <button
               onClick={() => handleModeChange('view')}
               className={`flex items-center gap-2 px-3 md:px-4 py-1.5 rounded-md text-xs md:text-sm font-medium transition-all ${
-                mode === 'view' ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500 hover:text-stone-700'
+                mode === 'view' ? 'bg-white text-stone-900 shadow-sm ring-1 ring-stone-200' : 'text-stone-500 hover:text-stone-700'
               }`}
             >
               <LayoutDashboard size={14} className="md:w-4 md:h-4" />
@@ -651,7 +651,7 @@ export default function App() {
               <button
                 onClick={() => (isAdmin || isEditor) ? handleModeChange('edit') : setShowLogin(true)}
                 className={`flex items-center gap-2 px-3 md:px-4 py-1.5 rounded-md text-xs md:text-sm font-medium transition-all ${
-                  mode === 'edit' ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500 hover:text-stone-700'
+                  mode === 'edit' ? 'bg-white text-stone-900 shadow-sm ring-1 ring-stone-200' : 'text-stone-500 hover:text-stone-700'
                 } ${!(isAdmin || isEditor) ? 'hover:bg-stone-200/50' : ''}`}
               >
                 <Settings size={14} className="md:w-4 md:h-4" />
@@ -664,7 +664,7 @@ export default function App() {
               <button
                 onClick={() => handleModeChange('settings')}
                 className={`flex items-center gap-2 px-3 md:px-4 py-1.5 rounded-md text-xs md:text-sm font-medium transition-all ${
-                  mode === 'settings' ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500 hover:text-stone-700'
+                  mode === 'settings' ? 'bg-white text-stone-900 shadow-sm ring-1 ring-stone-200' : 'text-stone-500 hover:text-stone-700'
                 }`}
               >
                 <Sliders size={14} className="md:w-4 md:h-4" />
@@ -816,7 +816,7 @@ export default function App() {
                         onClick={() => handleFloorChange(floor.id)}
                         className={`flex-1 flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-all ${
                           activeFloorId === floor.id
-                            ? 'bg-stone-900 text-white'
+                            ? 'bg-stone-900 text-white shadow-md ring-1 ring-stone-900'
                             : 'text-stone-600 hover:bg-stone-50'
                         }`}
                       >
@@ -1073,11 +1073,11 @@ export default function App() {
                     const confirmNewPassword = (document.getElementById('confirmNewPassword') as HTMLInputElement).value;
 
                     if (newPassword.length < 6) {
-                      alert('Password must be at least 6 characters long');
+                      // alert('Password must be at least 6 characters long');
                       return;
                     }
                     if (newPassword !== confirmNewPassword) {
-                      alert('New passwords do not match');
+                      // alert('New passwords do not match');
                       return;
                     }
 
@@ -1087,11 +1087,11 @@ export default function App() {
                       
                       const res = await axios.post('/api/change-password', { oldPassword, newPassword }, { headers });
                       if (res.data.success) {
-                        alert('Password changed successfully');
+                        // alert('Password changed successfully');
                         setShowChangePassword(false);
                       }
                     } catch (err: any) {
-                      alert(err.response?.data?.error || 'Failed to change password');
+                      // alert(err.response?.data?.error || 'Failed to change password');
                     }
                   }}
                   className="px-6 py-2 bg-stone-900 text-white rounded-xl font-bold hover:bg-stone-800 transition-all shadow-lg"

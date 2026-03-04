@@ -17,13 +17,24 @@ RUN npm install
 COPY . .
 
 # Build the frontend
-RUN npm run build
+RUN npm run build && \
+    echo "Frontend build successful."
 
 # Ensure the uploads and data directories exist
-RUN mkdir -p uploads data
+RUN mkdir -p uploads data && \
+    echo "==================================================================" && \
+    echo "Installation completed successfully!" && \
+    echo "You can continue configuring the system at:" && \
+    echo "http://localhost:3000" && \
+    echo "=================================================================="
 
 # Expose the application port
 EXPOSE 3000
 
 # Start the application
-CMD ["npm", "start"]
+CMD echo "==================================================================" && \
+    echo "Installation completed successfully!" && \
+    echo "You can continue configuring the system at:" && \
+    echo "http://localhost:3000" && \
+    echo "==================================================================" && \
+    npm start

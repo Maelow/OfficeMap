@@ -206,7 +206,7 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
       });
     } else if (tool === 'object') {
       if (!selectedObjectConfigId || objectId.length === 0) {
-        alert('Please select an object type and enter an ID');
+        // alert('Please select an object type and enter an ID');
         setIsDrawing(false);
         return;
       }
@@ -383,7 +383,7 @@ export const MapEditor: React.FC<MapEditorProps> = ({ floor, elements: initialEl
       };
     } catch (err) {
       console.error(err);
-      alert('Failed to upload image');
+      // alert('Failed to upload image');
     }
   };
 
@@ -1387,7 +1387,7 @@ const ToolbarButton = ({ active, onClick, icon: Icon, label }: { active: boolean
   <button
     onClick={onClick}
     className={`flex items-center gap-2 px-3 py-1.5 rounded-md transition-all ${
-      active ? 'bg-stone-900 text-white' : 'text-stone-600 hover:bg-stone-100'
+      active ? 'bg-stone-900 text-white shadow-sm ring-1 ring-stone-900' : 'text-stone-600 hover:bg-stone-100'
     }`}
   >
     <Icon size={18} />
