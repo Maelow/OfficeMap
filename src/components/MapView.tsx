@@ -162,7 +162,9 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
               });
             }
           } else if (config.type === 'json' && mapping.jsonUrl) {
-            const response = await axios.get(mapping.jsonUrl);
+            const response = await axios.get(mapping.jsonUrl, {
+              params: { _t: Date.now() }
+            });
             const data = response.data;
             
             const findInJson = (obj: any, id: string): any => {
@@ -244,7 +246,9 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
             }
           });
         } else if (config.type === 'json' && mapping.jsonUrl) {
-          const response = await axios.get(mapping.jsonUrl);
+          const response = await axios.get(mapping.jsonUrl, {
+            params: { _t: Date.now() }
+          });
           const data = response.data;
           const field = mapping.fields.find(f => f.name === fieldName);
           if (!field) continue;

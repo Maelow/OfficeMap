@@ -626,6 +626,12 @@ async function startServer() {
 
   // Proxy for Google Sheets (to avoid CORS and hide API key)
   app.get("/api/sheets-data", async (req, res) => {
+    // Prevent browser caching of this endpoint
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.setHeader('Surrogate-Control', 'no-store');
+
     const { spreadsheetId, range } = req.query;
     
     // Check for OAuth tokens first
@@ -675,6 +681,7 @@ async function startServer() {
         const data = await response.json();
         if (data.error) {
           console.error("[Sheets Proxy] API Error:", data.error);
+          return res.status(data.error.code || 500).json(data);
         }
         return res.json(data);
       } catch (error) {
@@ -699,6 +706,7 @@ async function startServer() {
       const data = await response.json();
       if (data.error) {
         console.error("[Sheets Proxy] API Error:", data.error);
+        return res.status(data.error.code || 500).json(data);
       }
       res.json(data);
     } catch (error) {
