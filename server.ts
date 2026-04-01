@@ -632,7 +632,14 @@ async function startServer() {
     res.setHeader('Expires', '0');
     res.setHeader('Surrogate-Control', 'no-store');
 
+    console.log("[Sheets Proxy] Incoming request:", req.url);
     const { spreadsheetId, range } = req.query;
+    console.log("[Sheets Proxy] Params:", { spreadsheetId, range });
+
+    if (!spreadsheetId || !range) {
+      console.error("[Sheets Proxy] Missing params");
+      return res.status(400).json({ error: "Missing spreadsheetId or range" });
+    }
     
     // Check for OAuth tokens first
     const dbTokensRow = db.prepare("SELECT value FROM settings WHERE key = 'google_oauth_tokens'").get() as { value: string } | undefined;
