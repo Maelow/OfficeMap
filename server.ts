@@ -711,10 +711,24 @@ async function startServer() {
       return res.status(500).json({ error: "Google API Key or OAuth not configured" });
     }
 
+    // Helper function for retry logic
+    async function fetchWithRetry(url: string, retries = 3, backoff = 1000): Promise<Response> {
+      try {
+        return await fetch(url);
+      } catch (error) {
+        if (retries > 0) {
+          console.log(`[Sheets Proxy] Fetch failed, retrying in ${backoff}ms... (${retries} attempts left)`);
+          await new Promise(resolve => setTimeout(resolve, backoff));
+          return fetchWithRetry(url, retries - 1, backoff * 2);
+        }
+        throw error;
+      }
+    }
+
     try {
       const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}?key=${apiKey}`;
       console.log(`[Sheets Proxy] Fetching with API Key: ${url.replace(apiKey, 'REDACTED')}`);
-      const response = await fetch(url);
+      const response = await fetchWithRetry(url);
       const data = await response.json();
       if (data.error) {
         console.error("[Sheets Proxy] API Error:", data.error);
