@@ -234,6 +234,11 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
+  app.use((req, res, next) => {
+    console.log(`[DEBUG] Server received request: ${req.method} ${req.url}`);
+    next();
+  });
+
   console.log(`[Server] Environment: ${process.env.NODE_ENV || 'development'}`);
   
   // Test DB connection
