@@ -686,7 +686,7 @@ async function startServer() {
         return res.json(data);
       } catch (error) {
         console.error("[Sheets Proxy] Fetch error:", error);
-        return res.status(500).json({ error: "Failed to fetch sheets data" });
+        return res.status(500).json({ error: `Failed to fetch sheets data: ${error instanceof Error ? error.message : String(error)}` });
       }
     }
 
@@ -711,7 +711,7 @@ async function startServer() {
       res.json(data);
     } catch (error) {
       console.error("[Sheets Proxy] Fetch error:", error);
-      res.status(500).json({ error: "Failed to fetch sheets data" });
+      res.status(500).json({ error: `Failed to fetch sheets data: ${error instanceof Error ? error.message : String(error)}` });
     }
   });
 
