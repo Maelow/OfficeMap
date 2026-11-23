@@ -12,6 +12,7 @@ import { MapView } from './components/MapView';
 import { ObjectConfigManager } from './components/ObjectConfigManagerV2';
 import { SettingsPage } from './components/SettingsPage';
 import { SetupWizard } from './components/SetupWizard';
+import { MapSearch, SearchResult } from './components/MapSearch';
 import { 
   LayoutDashboard, 
   Settings, 
@@ -60,7 +61,8 @@ function SortableFloorItem({
   setNewFloorName, 
   setIsPublished, 
   setShowFloorModal, 
-  setFloorToDelete 
+  setFloorToDelete,
+  matchCount = 0
 }: any) {
   const {
     attributes,
@@ -97,7 +99,7 @@ function SortableFloorItem({
             activeFloorId === floor.id
               ? 'bg-stone-900 text-white shadow-lg border-none'
               : 'text-stone-600 hover:bg-stone-50 border-none'
-          }`}
+          } ${matchCount > 0 ? 'ring-2 ring-amber-400' : ''}`}
         >
           <div className="flex flex-col items-start">
             <span>{floor.name}</span>
@@ -108,7 +110,14 @@ function SortableFloorItem({
               </span>
             )}
           </div>
-          {activeFloorId === floor.id && <ChevronRight size={14} />}
+          <div className="flex items-center gap-1">
+            {matchCount > 0 && (
+              <span className="min-w-5 h-5 px-1.5 rounded-full bg-amber-400 text-stone-900 text-[10px] font-bold flex items-center justify-center">
+                {matchCount}
+              </span>
+            )}
+            {activeFloorId === floor.id && <ChevronRight size={14} />}
+          </div>
         </button>
         {mode === 'edit' && (
           <div className="flex items-center opacity-0 group-hover:opacity-100 transition-all">
@@ -151,6 +160,8 @@ export default function App() {
   const [floors, setFloors] = useState<Floor[]>([]);
   const [activeFloorId, setActiveFloorId] = useState<number | null>(null);
   const [elements, setElements] = useState<MapElement[]>([]);
+  const [searchMatches, setSearchMatches] = useState<Record<number, number>>({});
+  const [highlight, setHighlight] = useState<{ elementId: string; nonce: number } | null>(null);
   const [objectConfigs, setObjectConfigs] = useState<ObjectConfig[]>([]);
   const [loading, setLoading] = useState(true);
   
@@ -312,6 +323,14 @@ export default function App() {
     }
     setActiveFloorId(floorId);
     // Close sidebar on mobile after selection
+    if (window.innerWidth < 768) setIsSidebarOpen(false);
+  };
+
+  const handleSearchSelect = (result: SearchResult) => {
+    setHighlight({ elementId: result.object.id, nonce: Date.now() });
+    if (activeFloorId !== result.floor.id) {
+      setActiveFloorId(result.floor.id);
+    }
     if (window.innerWidth < 768) setIsSidebarOpen(false);
   };
 
@@ -961,6 +980,18 @@ export default function App() {
             style={{ backgroundColor: 'var(--menu-item-color)' }}
           >
           <div className="p-6 flex-1 overflow-y-auto space-y-8">
+            {/* PC Search (View Mode Only) */}
+            {mode === 'view' && (
+              <MapSearch
+                floors={floors.filter(f => f.is_published !== 0)}
+                objectConfigs={objectConfigs}
+                selectedId={highlight?.elementId ?? null}
+                onSelect={handleSearchSelect}
+                onClear={() => setHighlight(null)}
+                onMatchesChange={setSearchMatches}
+              />
+            )}
+
             {/* Floors Section */}
             <div className="md:p-6 md:bg-white md:rounded-xl md:border md:border-stone-200 md:shadow-sm">
               <div className="flex items-center justify-between mb-4">
@@ -1001,6 +1032,7 @@ export default function App() {
                           setIsPublished={setIsPublished}
                           setShowFloorModal={setShowFloorModal}
                           setFloorToDelete={setFloorToDelete}
+                          matchCount={mode === 'view' ? searchMatches[floor.id] || 0 : 0}
                         />
                       ))}
                   </SortableContext>
@@ -1041,6 +1073,8 @@ export default function App() {
                   elements={elements} 
                   objectConfigs={objectConfigs} 
                   floor={floors.find(f => f.id === activeFloorId)}
+                  highlight={highlight}
+                  onClearHighlight={() => setHighlight(null)}
                 />
               ) : (
                 <MapEditor

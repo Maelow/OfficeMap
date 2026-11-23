@@ -560,6 +560,24 @@ async function startServer() {
     res.json(elements.map((el: any) => ({ ...el, data: JSON.parse(el.data) })));
   });
 
+  // All map objects (PCs etc.) on published floors, used by the map search
+  app.get("/api/objects", (req, res) => {
+    const rows = db.prepare(
+      "SELECT e.id, e.floor_id, e.data FROM map_elements e JOIN floors f ON f.id = e.floor_id WHERE e.type = 'object' AND COALESCE(f.is_published, 1) != 0"
+    ).all() as any[];
+    res.json(rows.map((el) => {
+      let data: any = {};
+      try { data = JSON.parse(el.data); } catch { /* ignore malformed */ }
+      return {
+        id: el.id,
+        floor_id: el.floor_id,
+        objectId: data.objectId != null ? String(data.objectId) : '',
+        publicId: data.publicId != null ? String(data.publicId) : '',
+        configId: data.configId ?? null,
+      };
+    }));
+  });
+
   app.post("/api/floors/:floorId/elements", editorAuth, (req: any, res) => {
     const { elements, versionName } = req.body; // Array of elements
     const floorId = req.params.floorId;

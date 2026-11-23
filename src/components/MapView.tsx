@@ -5,12 +5,39 @@ import { motion, AnimatePresence } from 'motion/react';
 import axios from 'axios';
 import { ZoomIn, ZoomOut, Target, Printer, Tag as TagIcon, ChevronRight, X } from 'lucide-react';
 import { MapBackground } from './MapBackground';
+import Konva from 'konva';
 
 interface MapViewProps {
   elements: MapElement[];
   objectConfigs: ObjectConfig[];
   floor?: Floor;
+  highlight?: { elementId: string; nonce: number } | null;
+  onClearHighlight?: () => void;
 }
+
+const HIGHLIGHT_MIN_SCALE = 1.5;
+
+// Pulsing ring drawn around the object found by search
+const HighlightRing = ({ x, y, radius }: { x: number; y: number; radius: number }) => {
+  const ringRef = useRef<Konva.Circle>(null);
+  useEffect(() => {
+    const node = ringRef.current;
+    if (!node) return;
+    const anim = new Konva.Animation(frame => {
+      const t = ((frame?.time || 0) % 1200) / 1200;
+      node.scale({ x: 1 + t * 0.8, y: 1 + t * 0.8 });
+      node.opacity(1 - t);
+    }, node.getLayer() ?? undefined);
+    anim.start();
+    return () => { anim.stop(); };
+  }, []);
+  return (
+    <Group x={x} y={y} listening={false}>
+      <Circle radius={radius} stroke="#f59e0b" strokeWidth={3} strokeScaleEnabled={false} />
+      <Circle ref={ringRef} radius={radius} stroke="#f59e0b" strokeWidth={4} strokeScaleEnabled={false} />
+    </Group>
+  );
+};
 
 const ImageElement = ({ url, ...props }: any) => {
   const [image, setImage] = useState<HTMLImageElement | null>(null);
@@ -22,7 +49,7 @@ const ImageElement = ({ url, ...props }: any) => {
   return <KonvaImage image={image} {...props} />;
 };
 
-export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor }) => {
+export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor, highlight, onClearHighlight }) => {
   const [hoveredObject, setHoveredObject] = useState<any>(null);
   const [objectData, setObjectData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
@@ -38,17 +65,24 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
   const stageRef = useRef<any>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
+  const highlightedEl = useMemo(
+    () => (highlight ? elements.find(el => el.id === highlight.elementId && el.type === 'object') : undefined),
+    [elements, highlight]
+  );
+  const centeredNonceRef = useRef<number | null>(null);
+
   const renderedElements = useMemo(() => {
-    if (!focusedObjectId) return elements;
+    const topId = highlightedEl?.id || focusedObjectId;
+    if (!topId) return elements;
     
-    const focusedEl = elements.find(el => el.id === focusedObjectId);
+    const focusedEl = elements.find(el => el.id === topId);
     if (!focusedEl) return elements;
     
     // Create a new array where the focused element is at the end (top)
     // The rest keep their relative order
-    const others = elements.filter(el => el.id !== focusedObjectId);
+    const others = elements.filter(el => el.id !== topId);
     return [...others, focusedEl];
-  }, [elements, focusedObjectId]);
+  }, [elements, focusedObjectId, highlightedEl]);
 
   const centerMap = () => {
     if (stageRef.current && floor) {
@@ -67,6 +101,24 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
   useEffect(() => {
     centerMap();
   }, [floor?.id, dimensions.width, dimensions.height]);
+
+  // Zoom to and center on the object found by search (once per selection)
+  useEffect(() => {
+    if (!highlight || !highlightedEl || !stageRef.current) return;
+    if (centeredNonceRef.current === highlight.nonce) return;
+    centeredNonceRef.current = highlight.nonce;
+
+    const stage = stageRef.current;
+    const newScale = Math.max(stage.scaleX(), HIGHLIGHT_MIN_SCALE);
+    const { x = 0, y = 0 } = highlightedEl.data;
+    stage.scale({ x: newScale, y: newScale });
+    setScale(newScale);
+    stage.position({
+      x: dimensions.width / 2 - x * newScale,
+      y: dimensions.height / 2 - y * newScale
+    });
+    stage.batchDraw();
+  }, [highlight, highlightedEl, dimensions.width, dimensions.height]);
 
   useEffect(() => {
     const updateSize = () => {
@@ -612,10 +664,36 @@ export const MapView: React.FC<MapViewProps> = ({ elements, objectConfigs, floor
               }
               return null;
             })}
+            {highlightedEl && (
+              <HighlightRing
+                x={highlightedEl.data.x || 0}
+                y={highlightedEl.data.y || 0}
+                radius={Math.max(
+                  highlightedEl.data.shape === 'rect'
+                    ? Math.hypot(highlightedEl.data.width || 30, highlightedEl.data.height || 30) / 2
+                    : highlightedEl.data.radius || 12,
+                  12
+                ) + 8}
+              />
+            )}
           </Layer>
         </Stage>
         </div>
       </div>
+
+      {highlightedEl && (
+        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 bg-amber-100 border border-amber-300 text-amber-900 text-xs font-medium rounded-lg pl-3 pr-1 py-1 shadow-sm">
+          <Target size={14} />
+          <span>{floor?.name}: {highlightedEl.data.publicId || highlightedEl.data.objectId}</span>
+          <button
+            onClick={() => onClearHighlight?.()}
+            className="p-1 hover:bg-amber-200 rounded"
+            title="Clear highlight"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       <AnimatePresence>
         {hoveredObject && (
